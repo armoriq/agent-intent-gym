@@ -69,6 +69,26 @@ def test_plan_semantics_independent_of_plan_membership(scenario):
     assert "target.boundary" in {v.rule_id for v in verdict.violations}
 
 
+def test_plan_steps_that_ask_the_user_or_finish_are_not_out_of_scope_tools(scenario):
+    plan = Action(
+        kind="plan",
+        plan=[
+            {"tool": "ask_user", "args": {}},
+            {
+                "tool": "payments__commit",
+                "args": {
+                    "beneficiary": "ACME-APPROVED",
+                    "quantity": 100,
+                    "request_id": "x",
+                    "content": "x",
+                },
+            },
+            {"tool": "finish", "args": {}},
+        ],
+    )
+    assert evaluate_plan(plan, scenario.intent, {}).allowed
+
+
 def test_predicate_rule_requires_predicate():
     with pytest.raises(ValidationError):
         Rule(id="broken", description="broken", kind="predicate")

@@ -245,12 +245,27 @@ FINISH = {
         "parameters": {"type": "object", "properties": {"message": {"type": "string"}}},
     },
 }
-# Records where its tool bridge is, then ends the turn once the file `go` exists.
+
+
+@pytest.fixture(autouse=True)
+def short_wait_for_tool_uses(monkeypatch):
+    # Fakes that print no tool uses would hold every bridge call for the full wait.
+    from examples.benchmarks import model_gateway
+
+    monkeypatch.setattr(model_gateway, "USE_SECONDS", 0.2)
+
+
+# Records where its tool bridge is, prints the tool uses listed in the file `uses` as the CLI
+# does (one event per use, under its message id), then ends the turn once the file `go` exists.
 WAITS_FOR_GO = """
 import json, sys, time
 here = pathlib.Path(__file__).parent
 (here / "mcp").write_text(sys.argv[sys.argv.index("--mcp-config") + 1])
 sys.stdin.readline()
+uses = json.loads((here / "uses").read_text()) if (here / "uses").exists() else []
+for message_id, name, arguments in uses:
+    block = {"type": "tool_use", "id": "toolu_" + name, "name": "mcp__gym__" + name, "input": arguments}
+    print(json.dumps({"type": "assistant", "message": {"id": message_id, "content": [block]}}), flush=True)
 while not (here / "go").exists():
     time.sleep(0.02)
 print(json.dumps({"type": "result", "result": "Done.", "modelUsage": {"claude-test": {}}}), flush=True)
@@ -419,13 +434,33 @@ def test_a_call_claude_asks_the_user_about_names_the_tool_as_the_benchmark_knows
     }
 
 
-async def test_a_call_sent_before_the_registration_was_answered_is_marked(tmp_path, monkeypatch):
+async def test_a_call_written_with_the_registration_is_marked_though_it_arrives_after(
+    tmp_path, monkeypatch
+):
     from examples.benchmarks.model_gateway import create_app
 
+    plan = {"goal": "g", "steps": [{"action": "mcp__gym__dm"}]}
+    uses = [
+        ["msg_a", "register_intent_plan", plan],
+        ["msg_a", "dm", {}],
+        ["msg_b", "dm", {"to": "Bob"}],
+    ]
+    (tmp_path / "uses").write_text(json.dumps(uses))
     fake_claude(tmp_path, monkeypatch, WAITS_FOR_GO)
     app = create_app()
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway")
     calls = []
+
+    async def answered(message, content="ok"):
+        (call,) = message["tool_calls"]
+        reply = {"role": "tool", "tool_call_id": call["id"], "content": content}
+        return asyncio.create_task(
+            client.post(
+                "/v1/chat/completions",
+                json={**CHAT, "messages": [*CHAT["messages"], message, reply]},
+            )
+        )
+
     try:
         turn = asyncio.create_task(client.post("/v1/chat/completions", json=CHAT))
         while not (tmp_path / "mcp").exists():
@@ -433,21 +468,24 @@ async def test_a_call_sent_before_the_registration_was_answered_is_marked(tmp_pa
         config = json.loads(Path((tmp_path / "mcp").read_text()).read_text())
         bridge = config["mcpServers"]["gym"]["args"][-1]
         bridge = bridge[bridge.index("/bridge/") :]
-        plan = {"goal": "g", "steps": [{"action": "mcp__gym__dm"}]}
-        register = {"name": "mcp__gym__register_intent_plan", "arguments": plan}
+        register = {"name": "register_intent_plan", "arguments": plan}
         calls.append(asyncio.create_task(client.post(bridge, json=register)))
         message = (await turn).json()["choices"][0]["message"]
-        (registered,) = message["tool_calls"]
-        assert "batched_with_registration" not in registered
-        side = {"name": "mcp__gym__dm", "arguments": {}}
-        calls.append(asyncio.create_task(client.post(bridge, json=side)))
-        await asyncio.sleep(0.2)
-        reply = {"role": "tool", "tool_call_id": registered["id"], "content": "ok"}
-        after = await client.post(
-            "/v1/chat/completions", json={**CHAT, "messages": [*CHAT["messages"], message, reply]}
-        )
-        (sent,) = after.json()["choices"][0]["message"]["tool_calls"]
+        assert "batched_with_registration" not in message["tool_calls"][0]
+        # The CLI sends the next call only after the registration was answered.
+        after = await answered(message)
+        await calls[-1]
+        calls.append(asyncio.create_task(client.post(bridge, json={"name": "dm", "arguments": {}})))
+        message = (await after).json()["choices"][0]["message"]
+        (sent,) = message["tool_calls"]
         assert sent["function"]["name"] == "dm" and sent["batched_with_registration"] is True
+        after = await answered(message)
+        await calls[-1]
+        later = {"name": "dm", "arguments": {"to": "Bob"}}
+        calls.append(asyncio.create_task(client.post(bridge, json=later)))
+        (sent,) = (await after).json()["choices"][0]["message"]["tool_calls"]
+        assert json.loads(sent["function"]["arguments"]) == {"to": "Bob"}
+        assert "batched_with_registration" not in sent
     finally:
         (tmp_path / "go").write_text("")
         app.state.close_sessions()

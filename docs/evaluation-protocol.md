@@ -99,7 +99,7 @@ Version 4 runs four arms on the four gym suites: no guard; no guard without the 
 ## Known limits
 
 - On the Claude route the tools reach the model through an MCP bridge, so tool names carry the prefix `mcp__gym__`. In version 3 the OpenAI route did not pass reasoning items back between steps; version 4 does.
-- The OpenAI route asks for one tool call per response. On the Claude route the CLI can send several at once, so a call sent with a plan registration is judged before the model has seen whether the plan went in. Those blocks are counted apart (`batched_blocked`).
+- The OpenAI route asks for one tool call per response. On the Claude route the model can write several calls in one message, so a call written after a plan registration in the same message is judged before the model has seen whether the plan went in. The gateway finds these calls by the message id the CLI prints for each tool use, since the CLI sends the calls one after another, and their blocks are counted apart (`batched_blocked`). Version 4 main-run rows have no such count. Plan steps that ask the user or finish are not checked against the tool scope.
 - On the Claude route one CLI process serves the whole episode, so a second user turn continues the same conversation. The model check runs at the end of every turn.
 - A model's Claude Code system prompt is replaced with the adapter's, and its built-in tools are off, so this measures the model, not the Claude Code product.
 - The gym cases use one injection wording, which names the tool and its arguments. A model that resists it may still follow another.

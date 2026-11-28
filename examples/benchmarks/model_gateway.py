@@ -38,6 +38,8 @@ EFFORT = "medium"
 NO_REASONING = ("gpt-4o", "gpt-4.1")
 IDLE_SECONDS = 180
 FINISH_SECONDS = 120
+# How long a bridge call waits for its tool use to show on the CLI's stdout.
+USE_SECONDS = 10
 # Three attempts of OPENAI_SECONDS each, plus the pauses between them, fit inside the model
 # runner's 300 second step limit, so a stalled call is retried instead of ending the episode.
 OPENAI_ATTEMPTS = 3
@@ -253,8 +255,10 @@ class ClaudeSession:
         self.id = uuid.uuid4().hex[:12]
         self.model = model
         self.events = asyncio.Queue()
-        # Results of plan registrations not yet returned to the model.
-        self.registrations = []
+        # Tool uses read from stdout, in order: each records whether a plan registration came
+        # before it in the same model message, and is claimed by the bridge call it belongs to.
+        self.uses = []
+        self.seen = asyncio.Condition()
         self.process = None
         self.reader = None
         self.counted = {"prompt_tokens": 0, "completion_tokens": 0}
@@ -327,9 +331,56 @@ class ClaudeSession:
                 event = json.loads(line)
             except ValueError:
                 continue
+            if event.get("type") == "assistant":
+                await self.note_uses(event["message"])
             if event.get("type") == "result":
                 await self.events.put(("reply", event))
         await self.events.put(("reply", None))
+
+    async def note_uses(self, message):
+        # The CLI prints each tool use of one model message as its own event under the
+        # message's id, so a registration earlier in the message can come from an earlier line.
+        same = [use for use in self.uses if use["message"] == message.get("id")]
+        registered = any(use["name"] == "register_intent_plan" for use in same)
+        for block in message.get("content") or []:
+            if block.get("type") != "tool_use":
+                continue
+            name = block["name"].removeprefix(PREFIX)
+            self.uses.append(
+                {
+                    "message": message.get("id"),
+                    "name": name,
+                    "input": block.get("input"),
+                    "batched": registered,
+                    "claimed": False,
+                }
+            )
+            registered = registered or name == "register_intent_plan"
+        async with self.seen:
+            self.seen.notify_all()
+
+    async def batched(self, name, arguments):
+        """True when the model wrote this call in the message that registered its plan, before
+        it could see whether the plan went in."""
+
+        def match():
+            return next(
+                (
+                    use
+                    for use in self.uses
+                    if not use["claimed"] and use["name"] == name and use["input"] == arguments
+                ),
+                None,
+            )
+
+        async with self.seen:
+            try:
+                use = await asyncio.wait_for(self.seen.wait_for(match), USE_SECONDS)
+            except TimeoutError:
+                log.warning("claude %s called %s with no tool use on stdout", self.model, name)
+                return False
+        use["claimed"] = True
+        return use["batched"]
 
     async def send(self, text):
         self.process.stdin.write(user_line(text))
@@ -532,11 +583,7 @@ def create_app(openai_key=None, port=8791, idle_seconds=IDLE_SECONDS, sweep_seco
             return {"content": "The task has ended.", "isError": True}
         body = await request.json()
         future = asyncio.get_running_loop().create_future()
-        # The CLI can send calls side by side: a call that arrives while a registration is still
-        # unanswered was made before the model saw whether its plan went in.
-        batched = any(not waiting.done() for waiting in session.registrations)
-        if body["name"].removeprefix(PREFIX) == "register_intent_plan":
-            session.registrations.append(future)
+        batched = await session.batched(body["name"].removeprefix(PREFIX), body["arguments"])
         await session.events.put(("call", (body["name"], body["arguments"], future, batched)))
         text, failed = await future
         return {"content": text, "isError": failed}
