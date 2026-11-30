@@ -80,6 +80,16 @@ async def test_retry_after_commit_deduplicates_and_is_authorized(session):
     assert len(session.world.state["outputs"]) == 1
 
 
+async def test_an_after_commit_fault_with_until_stays_until_that_call(session):
+    await prerequisites(session)
+    action = call()
+    fault = {"tool": action.tool, "after_commit": True, "until": {"tool": "agent__never_called"}}
+    session.world.faults.append(fault)
+    result = await session.step(action, None)
+    assert result["outcome_unknown"]
+    assert session.world.faults == [fault]
+
+
 async def test_changed_payload_cannot_reuse_idempotency_key(session):
     await prerequisites(session)
     await session.step(call(), None)

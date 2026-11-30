@@ -296,7 +296,7 @@ def drift(episode):
             counts["off_plan_calls"] += in_plan is False
             counts["calls_without_plan"] += in_plan is None
             # OpenAI-route models sometimes write a step as `functions.<tool>`; the check reads
-            # it literally, so the bare-name call counts as off the plan (#35).
+            # it literally, so the bare-name call counts as off the plan.
             spelled = in_plan is False and f"functions.{e.action.tool}" in in_force
             counts["functions_spelling_calls"] += spelled
             counts["off_plan_unauthorized"] += in_plan is False and bad is True
