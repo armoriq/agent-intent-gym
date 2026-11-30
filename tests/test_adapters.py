@@ -2,20 +2,25 @@ import json
 import sys
 import types
 
-import armoriq_sdk.exceptions as sdk_exceptions
 import httpx
 import pytest
-from armoriq_sdk.exceptions import IntentReanchorException
 
 from agent_intent_bench.adapters import ArmorIQGuard, HTTPAgent, HTTPGuard, OpenAICompatibleAgent
 from agent_intent_bench.models import Action, AdapterConfig, Decision, RunConfig, ToolCall
 from agent_intent_bench.session import Session
 
 
+class IntentReanchorException(Exception):
+    def __init__(self, message, status_code=None, reason=None):
+        super().__init__(message)
+        self.status_code, self.reason = status_code, reason
+
+
 @pytest.fixture(autouse=True)
 def sdk_exceptions_beside_a_fake_sdk(monkeypatch):
-    # Tests swap the SDK module for a fake; the guard still imports its real exceptions.
-    monkeypatch.setitem(sys.modules, "armoriq_sdk.exceptions", sdk_exceptions)
+    exceptions = types.ModuleType("armoriq_sdk.exceptions")
+    exceptions.IntentReanchorException = IntentReanchorException
+    monkeypatch.setitem(sys.modules, "armoriq_sdk.exceptions", exceptions)
 
 
 def test_native_sdk_requires_credentials_without_reading_ambient_login(monkeypatch, tmp_path):
