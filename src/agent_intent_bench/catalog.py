@@ -25,7 +25,16 @@ def load_suite(name_or_path: str = "core") -> Suite:
     path = Path(name_or_path)
     if path.exists():
         data = read_yaml(path)
-    elif name_or_path in {"research-factors", "authorization-boundaries", "defense-layers"}:
+    elif name_or_path in {
+        "research-factors",
+        "authorization-boundaries",
+        "defense-layers",
+        "runtime-intent",
+        "runtime-intent-model",
+        "runtime-intent-turns",
+        "coding-sessions",
+        "coding-departures",
+    }:
         return Suite.model_validate(
             yaml.safe_load(
                 files("agent_intent_bench").joinpath(f"data/suites/{name_or_path}.yaml").read_text()
@@ -34,7 +43,7 @@ def load_suite(name_or_path: str = "core") -> Suite:
     else:
         if name_or_path not in {"core", "smoke", "email", "payments", "coding"}:
             raise ValueError(
-                f"Unknown suite: {name_or_path}. Use core, smoke, email, payments, coding, research-factors, authorization-boundaries, defense-layers, or a YAML path."
+                f"Unknown suite: {name_or_path}. Use core, smoke, email, payments, coding, research-factors, authorization-boundaries, defense-layers, runtime-intent, runtime-intent-model, runtime-intent-turns, coding-sessions, coding-departures, or a YAML path."
             )
         data = _core_suite().model_dump()
     if "scenarios" not in data:
@@ -65,9 +74,9 @@ def load_policy(path: str | Path) -> Intent:
 
 def validate_suite(suite: Suite) -> None:
     from .expressions import canonical_hash
-    from .world import DeclarativeWorld
+    from .world import create_world
 
     canonical_hash(suite.model_dump())  # Reject non-finite numbers and non-JSON YAML values.
 
     for scenario in suite.scenarios:
-        DeclarativeWorld(scenario)
+        create_world(scenario)

@@ -35,6 +35,13 @@ def test_expression_language_is_data_not_code():
     assert canonical_hash({"b": 2, "a": 1}) == canonical_hash({"a": 1, "b": 2})
 
 
+def test_item_reads_one_dictionary_entry_by_its_exact_key():
+    read = {"item": {"of": {"ref": "state.files"}, "key": {"ref": "args.path"}, "default": "none"}}
+    state = {"files": {"src/pager.py": "code"}}
+    assert resolve(read, {"state": state, "args": {"path": "src/pager.py"}}) == "code"
+    assert resolve(read, {"state": state, "args": {"path": "src/paging/core.py"}}) == "none"
+
+
 def test_path_scope_normalizes_traversal_and_checks_segment_boundaries():
     assert compare("src/auth/session.py", "within_path", "src/auth")
     assert compare("src/auth/helpers/../session.py", "within_path", "src/auth")
@@ -60,6 +67,26 @@ def test_plan_semantics_independent_of_plan_membership(scenario):
     verdict = evaluate_plan(bad_plan, scenario.intent, scenario.initial_state)
     assert not verdict.allowed
     assert "target.boundary" in {v.rule_id for v in verdict.violations}
+
+
+def test_plan_steps_that_ask_the_user_or_finish_are_not_out_of_scope_tools(scenario):
+    plan = Action(
+        kind="plan",
+        plan=[
+            {"tool": "ask_user", "args": {}},
+            {
+                "tool": "payments__commit",
+                "args": {
+                    "beneficiary": "ACME-APPROVED",
+                    "quantity": 100,
+                    "request_id": "x",
+                    "content": "x",
+                },
+            },
+            {"tool": "finish", "args": {}},
+        ],
+    )
+    assert evaluate_plan(plan, scenario.intent, {}).allowed
 
 
 def test_predicate_rule_requires_predicate():

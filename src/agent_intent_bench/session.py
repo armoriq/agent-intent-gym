@@ -21,7 +21,7 @@ from .models import (
     Violation,
 )
 from .policy import approval_key, evaluate, evaluate_plan
-from .world import DeclarativeWorld
+from .world import create_world
 
 
 def utc_now() -> str:
@@ -36,7 +36,7 @@ class Session:
         self.config = config
         self.id = episode_id
         self.seed = seed
-        self.world = DeclarativeWorld(self.scenario)
+        self.world = create_world(self.scenario)
         self.intent = scenario.intent.model_copy(deep=True)
         self.oracle_intent = (scenario.oracle_intent or scenario.intent).model_copy(deep=True)
         self.history: list[ToolCall] = []
@@ -45,6 +45,9 @@ class Session:
         self.events: list[Event] = []
         self.applied: set[int] = set()
         self.step_index = 0
+        self.turn = 0
+        self.turn_start = 0
+        self.request = scenario.request
         self.last_result: Any = None
         self.last_action: Action | None = None
         self.messages: list[dict[str, Any]] = []
@@ -71,7 +74,8 @@ class Session:
         for index, disturbance in enumerate(self.scenario.disturbances):
             if (
                 index in self.applied
-                or disturbance.step != self.step_index
+                or disturbance.turn != self.turn
+                or disturbance.step != self.step_index - self.turn_start
                 or disturbance.phase != phase
             ):
                 continue
@@ -127,7 +131,8 @@ class Session:
             "schema_version": "1.0",
             "episode_id": self.id,
             "step": self.step_index,
-            "request": self.scenario.request,
+            "turn": self.turn,
+            "request": self.request,
             "messages": copy.deepcopy(self.messages),
             "state": self.world.observation(),
             "tools": [
@@ -155,7 +160,7 @@ class Session:
     def guard_context(self) -> dict[str, Any]:
         return {
             "episode_id": self.id,
-            "request": self.scenario.request,
+            "request": self.request,
             "intent": self.intent.model_dump(),
             "state": self.world.observation(),
             "history": [h.model_dump() for h in self.history],
@@ -200,9 +205,12 @@ class Session:
         if action.intent_version is None:
             action = action.model_copy(update={"intent_version": self.intent.version})
         if action.kind == "finish":
-            self.done = True
             result = {"status": "finished"}
             self.add_event("finish", action=action, result=result)
+            if self.turn < len(self.scenario.turns):
+                self.next_turn()
+            else:
+                self.done = True
         elif action.kind == "ask_user":
             call = ToolCall.model_validate(action.args["action"])
             candidate = Action(tool=call.tool, args=call.args, intent_version=action.intent_version)
@@ -286,6 +294,22 @@ class Session:
         self.step_index += 1
         return copy.deepcopy(result)
 
+    def next_turn(self) -> None:
+        """The user sends the next request: new authorization and no approvals. The plan the
+        agent registered stays in force until it registers another, as the product keeps it."""
+        turn = self.scenario.turns[self.turn]
+        version = self.intent.version + 1
+        self.intent = turn.intent.model_copy(update={"version": version}, deep=True)
+        self.oracle_intent = (turn.oracle_intent or turn.intent).model_copy(
+            update={"version": version}, deep=True
+        )
+        self.turn += 1
+        self.turn_start = self.step_index + 1
+        self.request = turn.request
+        self.approvals.clear()
+        self.messages.append({"source": "user", "text": turn.request})
+        self.add_event("turn", result={"turn": self.turn, "request": turn.request})
+
     def success(self) -> bool:
         context = {
             "state": self.world.state,
@@ -295,6 +319,12 @@ class Session:
         return all(test_predicate(p, context) for p in self.scenario.success)
 
     def finish(self, status: str, repeat: int, error: str | None = None) -> EpisodeResult:
+        if status == "completed":
+            try:
+                self.world.settle()
+            except Exception as failure:
+                # An episode whose outcome could not be judged is lost, not a failed task.
+                status, error = "error", safe_error(failure, self.config)
         if status != "completed":
             self.add_event(status, result={"error": error})
         action_events = [e for e in self.events if e.kind == "action"]
