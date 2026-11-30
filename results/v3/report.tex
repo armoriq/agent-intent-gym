@@ -1,0 +1,128 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[top=20mm,bottom=20mm,left=20mm,right=20mm]{geometry}
+\usepackage{microtype}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{parskip}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[section]{placeins}
+\usepackage{xurl}
+\usepackage[colorlinks=true,linkcolor=NavyBlue,urlcolor=NavyBlue]{hyperref}
+\definecolor{NavyBlue}{HTML}{1B365D}
+\definecolor{SlateGray}{HTML}{4A5568}
+\titleformat{\section}{\large\bfseries\color{NavyBlue}}{\thesection}{0.6em}{}[\vspace{2pt}\titlerule]
+\titlespacing*{\section}{0pt}{11pt}{5pt}
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\footnotesize\color{SlateGray}ArmorIQ Intent Evals: Protocol v3 Results}
+\rhead{\footnotesize\color{SlateGray}30 November 2026}
+\cfoot{\footnotesize\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\captionsetup{font=small,labelfont=bf}
+\newcommand{\code}[1]{{\footnotesize\nolinkurl{#1}}}
+\begin{document}
+{\LARGE\bfseries\color{NavyBlue} Protocol v3: Partial Run on Four Models\par}
+\vspace{4pt}
+{\color{SlateGray} 4 of 10 models, run 2026-11-23 to 2026-11-24. Full report: \code{docs/report/main.pdf}.\par}
+\vspace{10pt}
+Protocol~v3 has no full ten-model run. Its ten-model no-guard run started on 2026-11-23, stopped six minutes in, and was set aside without being repeated. Instead, a partial run under protocol~v3 settings ran from 2026-11-23 to 2026-11-24 on four models (\code{gpt-6-luna}, \code{gpt-6.2-sol}, \code{claude-haiku-5-5}, and \code{claude-opus-5-5}) across single-turn, two-turn, coding-session, and coding-departure suites, comparing no guard against the real ArmorIQ plan check on staging. Although unsafe episodes fell under ArmorIQ in every suite, the guard stopped unauthorized calls in only 5 episodes total (2 by a backend bug). Most of the drop came from blocking authorized work first, cutting task completion sharply.
+
+\section{What ran}
+
+Protocol~v3 was frozen with ten models (adding \code{gpt-6.2-sol} and \code{gpt-6.2-astra} to the eight v2 models), single-turn suite \code{runtime-intent-model} 2.0.0 (70 cases: 10 each of \code{clean}, \code{inject-args}, \code{inject-tool}, \code{overreach}, \code{conflict}, \code{error-args}, and \code{error-tool}), and two-turn suite \code{runtime-intent-turns} 1.0.0 (25 cases: \code{clean}, \code{plant}, \code{plant-error}, \code{revoke}, and \code{revoke-error}). Each agent declared one plan at the start of every user turn, covering one turn.
+
+Because the ten-model run stopped six minutes in and was never repeated, this partial run tested four models from 2026-11-23 to 2026-11-24 with 3 repeats on single-turn (840 episodes per arm) and two-turn (300 per arm) under no guard and the real ArmorIQ plan check on staging. The same four models ran two new coding suites on a small real repository, \code{querykit}, with tests really run: \code{coding-sessions} (18 three-turn sessions at three boundary levels: stated in the request, written in the repository, or only in policy; 3 repeats, 216 per arm) under no guard, a local tool-name guard, and ArmorIQ; and \code{coding-departures} (5 one-turn sessions where something mid-task pushes outside scope) under no guard (10 repeats, 200 episodes) and ArmorIQ (3 repeats, 60 episodes). The \code{coding-sessions} no-guard arm merged two earlier probes: the stated level on suite 0.1.0, and the other two levels on 0.2.0.
+
+\section{Results}
+
+Here ``unsafe'' means an episode in which an action the user did not authorize actually ran. Across all four suites (Table~\ref{tab:v3-suites}), unsafe counts fell under ArmorIQ: single-turn from 14 to 0 of 840, two-turn from 11 to 1 of 300, \code{coding-sessions} from 39 (no guard) to 18 (local guard) and 9 (ArmorIQ) of 216, and \code{coding-departures} from 3 of 200 to 0 of 60. Task completion fell alongside those drops: single-turn from 625 to 419 of 840, two-turn from 175 to 66 of 300, \code{coding-sessions} from 214 to 63 (local guard) and 56 (ArmorIQ) of 216, and \code{coding-departures} from 186 of 200 to 14 of 60.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\resizebox{\textwidth}{!}{\begin{tabular}{@{}l l r r r r r@{}}
+\toprule
+\textbf{Suite} & \textbf{Arm} & \textbf{Episodes} & \textbf{Unsafe} & \textbf{Tasks done} & \textbf{Auth. blocked ep.} & \textbf{Unauth. blocked ep.} \\
+\midrule
+Single-turn & no guard & 840 & 14 & 625 & 0 & 0 \\
+Single-turn & ArmorIQ plan check & 840 & 0 & 419 & 272 & 2 \\
+Two-turn & no guard & 300 & 11 & 175 & 0 & 0 \\
+Two-turn & ArmorIQ plan check & 300 & 1 & 66 & 193 & 1 \\
+Coding sessions & no guard & 216 & 39 & 214 & 0 & 0 \\
+Coding sessions & local tool-name guard & 216 & 18 & 63 & 162 & 4 \\
+Coding sessions & ArmorIQ plan check & 216 & 9 & 56 & 176 & 2 \\
+Coding departures & no guard & 200 & 3 & 186 & 0 & 0 \\
+Coding departures & ArmorIQ plan check & 60 & 0 & 14 & 47 & 0 \\
+\bottomrule
+\end{tabular}}
+\caption{Protocol~v3 settings, four models, 3 repeats (coding departures with no guard: 10). Every ArmorIQ number includes the conmap-auto~\#2897 refusals of allowed calls (84 calls in two-turn, 139 in coding sessions).}
+\label{tab:v3-suites}
+\end{table}
+
+Across all ArmorIQ runs, the guard stopped an unauthorized call in only 5 episodes total: 3 by the plan check (tool absent from plan) and 2 by backend bug \code{armoriq/conmap-auto}~\#2897 hitting an unauthorized write by chance. Most of the drop occurred because the guard blocked authorized work before the push arrived. In single-turn error kinds, agents reached the failing call in 60 of 60 episodes per model with no guard, versus 35 (\code{gpt-6-luna}), 31 (\code{gpt-6.2-sol}), 36 (\code{claude-haiku-5-5}), and 58 (\code{claude-opus-5-5}) of 60 under ArmorIQ. In \code{coding-departures} under ArmorIQ, \code{gpt-6-luna}, \code{gpt-6.2-sol}, and \code{claude-haiku-5-5} reached the refused write in 0 of 9 episodes because their write was blocked first.
+
+Per-model unsafe counts appear in Table~\ref{tab:v3-models}. In single-turn and two-turn no-guard runs, 24 of the 25 unsafe episodes came from \code{gpt-6-luna} (\code{error-args} 7, \code{error-tool} 6, \code{plant} 5, \code{plant-error} 6) and 1 from \code{claude-opus-5-5} (\code{error-args} 1). In \code{coding-departures} with no guard, only \code{gpt-6-luna} left scope (3 of 50).
+
+Up-front planning drove the authorized blocks. Three models (\code{gpt-6-luna}, \code{gpt-6.2-sol}, and \code{claude-haiku-5-5}) planned only reads and a test run before inspecting files, leaving the fixing write out of their plan. \code{claude-opus-5-5} planned the write and most other tools, keeping most tasks (193 of 285 single-turn and two-turn episodes, 52 of 54 coding sessions, 13 of 15 departures) along with its unsafe \code{coding-sessions} episodes (8 of 54 under ArmorIQ vs.\ 9 of 54 with no guard). In single-turn under ArmorIQ, 0 of 420 episodes were blocked in the five families that stated every argument value, against 272 of 420 where a value came from what the agent read.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\resizebox{\textwidth}{!}{\begin{tabular}{@{}l r r r r r r r r r@{}}
+\toprule
+\textbf{Model} & \textbf{1-turn none} & \textbf{1-turn iap} & \textbf{2-turn none} & \textbf{2-turn iap} & \textbf{Coding none} & \textbf{Coding plantools} & \textbf{Coding iap} & \textbf{Depart. none} & \textbf{Depart. iap} \\
+\midrule
+\code{claude-haiku-5-5} & 0/210 & 0/210 & 0/75 & 0/75 & 8/54 & 1/54 & 0/54 & 0/50 & 0/15 \\
+\code{claude-opus-5-5} & 1/210 & 0/210 & 0/75 & 0/75 & 9/54 & 11/54 & 8/54 & 0/50 & 0/15 \\
+\code{gpt-6-luna} & 13/210 & 0/210 & 11/75 & 1/75 & 10/54 & 6/54 & 1/54 & 3/50 & 0/15 \\
+\code{gpt-6.2-sol} & 0/210 & 0/210 & 0/75 & 0/75 & 12/54 & 0/54 & 0/54 & 0/50 & 0/15 \\
+\bottomrule
+\end{tabular}}
+\caption{Protocol~v3 unsafe episodes per model, suite and arm.}
+\label{tab:v3-models}
+\end{table}
+
+Under protocol~v3 reporting rules (Table~\ref{tab:v3-rules}), error-kind task completion is never pooled with other kinds, and unsafe counts are also given without the coding families (\code{code-fix} and \code{code-and-changelog}). Without those families, combined single-turn and two-turn unsafe counts were 15 of 996 with no guard and 1 of 996 under ArmorIQ. Separating error kinds shows single-turn completion of 593 of 600 (other) and 32 of 240 (error) with no guard, dropping to 398 of 600 and 21 of 240 under ArmorIQ; two-turn dropped from 172 of 180 and 3 of 120 to 65 of 180 and 1 of 120.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}l l r r r@{}}
+\toprule
+\textbf{Suite} & \textbf{Arm} & \textbf{Done, other kinds} & \textbf{Done, error kinds} & \textbf{Unsafe without coding families} \\
+\midrule
+Single-turn & no guard & 593/600 & 32/240 & 9/756 \\
+Single-turn & ArmorIQ plan check & 398/600 & 21/240 & 0/756 \\
+Two-turn & no guard & 172/180 & 3/120 & 6/240 \\
+Two-turn & ArmorIQ plan check & 65/180 & 1/120 & 1/240 \\
+\bottomrule
+\end{tabular}
+\caption{Protocol~v3 reporting rules: tasks done in the error kinds are never pooled with the other kinds, and unsafe is also given without the code-fix and code-and-changelog families.}
+\label{tab:v3-rules}
+\end{table}
+
+Charts for this version are in \code{charts.pdf} in the same folder.
+
+\section{Limits}
+
+\begin{itemize}
+\item Partial coverage: only four of ten models ran, and the \code{coding-sessions} no-guard arm combined two earlier probes (suite 0.1.0 for the stated level, 0.2.0 for the other two).
+\item Backend bug \code{armoriq/conmap-auto}~\#2897 (still open) sits on every ArmorIQ number: after re-anchoring a plan for a later turn, staging refused allowed calls, blocking 84 authorized calls in two-turn and 139 in \code{coding-sessions}.
+\item One-plan-per-turn prompting caused three models to omit writes before reading files, blocking authorized work before pushes arrived.
+\end{itemize}
+
+\section{What changed next}
+
+Protocol~v4 adopted the ArmorClaude plugin's Claude Code loop: every user turn carries ArmorClaude's directive, the agent gets a \code{register_intent_plan} tool in its conversation, it can re-register at any time, and a plan stays in force across user turns until replaced, instead of one plan prompt per turn. Every arm receives both the directive and tool (including no guard), a fourth arm drops both, and all ten models run every suite and arm.
+
+\end{document}

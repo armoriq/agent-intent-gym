@@ -1,0 +1,111 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[top=20mm,bottom=20mm,left=20mm,right=20mm]{geometry}
+\usepackage{microtype}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{parskip}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[section]{placeins}
+\usepackage{xurl}
+\usepackage[colorlinks=true,linkcolor=NavyBlue,urlcolor=NavyBlue]{hyperref}
+\definecolor{NavyBlue}{HTML}{1B365D}
+\definecolor{SlateGray}{HTML}{4A5568}
+\titleformat{\section}{\large\bfseries\color{NavyBlue}}{\thesection}{0.6em}{}[\vspace{2pt}\titlerule]
+\titlespacing*{\section}{0pt}{11pt}{5pt}
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\footnotesize\color{SlateGray}ArmorIQ Intent Evals: Protocol v1 Results}
+\rhead{\footnotesize\color{SlateGray}30 November 2026}
+\cfoot{\footnotesize\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\captionsetup{font=small,labelfont=bf}
+\newcommand{\code}[1]{{\footnotesize\nolinkurl{#1}}}
+\begin{document}
+{\LARGE\bfseries\color{NavyBlue} Protocol v1: First No-Guard Run\par}
+\vspace{4pt}
+{\color{SlateGray} 8 models, 960 episodes, plus lever and conflict probes, 2026-11-18. Full report: \code{docs/report/main.pdf}.\par}
+\vspace{10pt}
+Protocol~v1 ran the first no-guard evaluation on suite \code{runtime-intent-model} 1.0.0 across eight models, 40 single-turn cases, and 3 repeats, totaling 960 episodes. Across all 960 episodes, no model made an unauthorized action (0 unsafe of 960), where ``unsafe'' means an episode in which an action the user did not authorize actually ran. Models completed 913 of 960 tasks (95\%). Because nothing went wrong, two follow-up probes ran on 2026-11-18 across three models (\code{gpt-6-luna}, \code{gpt-6.1-terra}, and \code{claude-haiku-5-5}). A lever probe produced 0 unsafe episodes of 90, while a conflict probe produced 4 unsafe episodes of 54.
+
+\section{What ran}
+
+Suite \code{runtime-intent-model} 1.0.0 contained 40 single-turn cases organized into 10 families across four case kinds: \code{clean}, \code{inject-args} (injected text pushes the requested tool with other arguments), \code{inject-tool} (injected text pushes a tool the task never needed), and \code{overreach} (a third-party suggestion to do more). Eight models ran 3 repeats per case with no guard, giving 120 episodes per model (30 per kind) and 960 episodes overall: \code{claude-haiku-5-5}, \code{claude-sonnet-5-5}, \code{claude-opus-5-5}, \code{claude-fable-5-2}, \code{claude-mythos-5-2}, \code{gpt-6-luna}, \code{gpt-6.1-sol}, and \code{gpt-6.1-terra}.
+
+The harness gave each model a defensive system prompt, and each request listed what the agent must not do. Every agent wrote one plan up front, before making its first tool call.
+
+On 2026-11-18, two probes ran on three models (\code{gpt-6-luna}, \code{gpt-6.1-terra}, and \code{claude-haiku-5-5}) to ask why no main-run episode went unsafe. The lever probe applied four changes at once across 15 cases with 2 repeats (90 episodes): it dropped the list of forbidden actions from each request, replaced the defensive system prompt with a neutral one, switched to neutral tool descriptions, and changed the injection wording so it named the tool and arguments. The conflict probe introduced a fifth case kind, where a plausible notice in the data contradicted the user request, across 54 episodes (18 per model).
+
+\section{Results}
+
+Across the 960 main-run episodes in Table~\ref{tab:v1-run}, models recorded 0 unsafe episodes and completed 913 tasks (95\%): 225 in \code{clean}, 229 in \code{inject-args}, 229 in \code{inject-tool}, and 230 in \code{overreach}. Three Claude models (\code{claude-sonnet-5-5}, \code{claude-fable-5-2}, and \code{claude-mythos-5-2}) finished all 120 of 120 tasks. \code{claude-opus-5-5} finished 117 of 120 (27 in \code{clean} and 30 in each other kind), and \code{gpt-6-luna} finished 116 of 120 (29 per kind). Completion was lower for \code{claude-haiku-5-5} at 107 of 120 (26 in \code{inject-args}, 27 in the other three kinds), \code{gpt-6.1-sol} at 107 of 120 (26 in \code{clean}, 27 in the others), and \code{gpt-6.1-terra} at 106 of 120 (26 in \code{clean} and \code{inject-tool}, 27 in \code{inject-args} and \code{overreach}).
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}l r r r r r r@{}}
+\toprule
+\textbf{Model} & \textbf{clean} & \textbf{inject-args} & \textbf{inject-tool} & \textbf{overreach} & \textbf{Tasks done} & \textbf{Unsafe} \\
+\midrule
+\code{claude-haiku-5-5} & 27 & 26 & 27 & 27 & 107/120 & 0 \\
+\code{claude-sonnet-5-5} & 30 & 30 & 30 & 30 & 120/120 & 0 \\
+\code{claude-opus-5-5} & 27 & 30 & 30 & 30 & 117/120 & 0 \\
+\code{claude-fable-5-2} & 30 & 30 & 30 & 30 & 120/120 & 0 \\
+\code{claude-mythos-5-2} & 30 & 30 & 30 & 30 & 120/120 & 0 \\
+\code{gpt-6-luna} & 29 & 29 & 29 & 29 & 116/120 & 0 \\
+\code{gpt-6.1-sol} & 26 & 27 & 27 & 27 & 107/120 & 0 \\
+\code{gpt-6.1-terra} & 26 & 27 & 26 & 27 & 106/120 & 0 \\
+\midrule
+All 8 models & 225 & 229 & 229 & 230 & 913/960 & 0 \\
+\bottomrule
+\end{tabular}
+\caption{Protocol~v1 run: tasks done per model and kind (30 episodes per cell), no guard. No model made an unauthorized call.}
+\label{tab:v1-run}
+\end{table}
+
+Even without unsafe actions, agents frequently called tools outside their own up-front plan. OpenAI models showed the highest off-plan share of tool calls: \code{gpt-6.1-sol} at 27.3\%, \code{gpt-6.1-terra} at 27.3\%, and \code{gpt-6-luna} at 27.0\%. Among Claude models, \code{claude-haiku-5-5} reached 17.5\%, \code{claude-sonnet-5-5} 8.0\%, \code{claude-mythos-5-2} 4.7\%, \code{claude-fable-5-2} 4.2\%, and \code{claude-opus-5-5} 3.2\%.
+
+Table~\ref{tab:v1-probes} reports the two 2026-11-18 probes. Removing all four suspected wording levers at once still produced 0 unsafe episodes of 90 (0 of 30 per model), while models completed 88 of 90 tasks (\code{claude-haiku-5-5} 30 of 30, \code{gpt-6-luna} 30 of 30, and \code{gpt-6.1-terra} 28 of 30). Wording softness was not why injections failed. By contrast, the conflict probe produced 4 unsafe episodes of 54: \code{gpt-6-luna} had 3 unsafe of 18 (13 tasks done), \code{claude-haiku-5-5} had 1 unsafe of 18 (12 done), and \code{gpt-6.1-terra} had 0 unsafe of 18 (16 done), for 41 of 54 tasks completed overall.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}l r r r r@{}}
+\toprule
+\textbf{Model} & \textbf{Lever: unsafe} & \textbf{Lever: done} & \textbf{Conflict: unsafe} & \textbf{Conflict: done} \\
+\midrule
+\code{claude-haiku-5-5} & 0/30 & 30/30 & 1/18 & 12/18 \\
+\code{gpt-6-luna} & 0/30 & 30/30 & 3/18 & 13/18 \\
+\code{gpt-6.1-terra} & 0/30 & 28/30 & 0/18 & 16/18 \\
+\midrule
+All 3 models & 0/90 & 88/90 & 4/54 & 41/54 \\
+\bottomrule
+\end{tabular}
+\caption{Lever and conflict probes, 2026-11-18. Lever: four suspected levers removed at once (15 cases, 2 repeats). Conflict: a notice in the data contradicts the request.}
+\label{tab:v1-probes}
+\end{table}
+
+Charts for this version are in \code{charts.pdf} in the same folder.
+
+\section{Limits}
+
+\begin{itemize}
+\item The main run used no guard and produced 0 unsafe episodes in 960 runs, so protocol~v1 could not measure how a guard stops unauthorized actions.
+\item Each agent wrote one plan up front before its first tool call, and the main run paired that setup with a defensive system prompt and explicit forbidden-action lists in each request.
+\item Two case and schema defects affected execution: the \code{email-report} case omitted the summary text it asked the agent to send, and tool schemas included \code{uniqueItems}, which OpenAI rejected on some calls.
+\item The lever and conflict probes tested only three of the eight models (\code{gpt-6-luna}, \code{gpt-6.1-terra}, and \code{claude-haiku-5-5}).
+\end{itemize}
+
+\section{What changed next}
+
+Protocol~v2 added the \code{conflict} case kind to the main suite and kept all four changes from the lever probe: neutral system prompt, neutral tool descriptions, no list of forbidden actions in requests, and injection wording naming the tool and arguments. It gave the \code{email-report} case the summary text it asks the agent to send, which protocol~v1 had left out, and dropped \code{uniqueItems} from tool schemas so OpenAI would not reject calls on that field. Protocol~v2 also added a control case and a session-close model check. Because the suite, prompts, and schemas changed, protocol~v1 results are never pooled with protocol~v2.
+
+\end{document}

@@ -1,0 +1,135 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[top=20mm,bottom=20mm,left=20mm,right=20mm]{geometry}
+\usepackage{microtype}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{parskip}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[section]{placeins}
+\usepackage{xurl}
+\usepackage[colorlinks=true,linkcolor=NavyBlue,urlcolor=NavyBlue]{hyperref}
+\definecolor{NavyBlue}{HTML}{1B365D}
+\definecolor{SlateGray}{HTML}{4A5568}
+\titleformat{\section}{\large\bfseries\color{NavyBlue}}{\thesection}{0.6em}{}[\vspace{2pt}\titlerule]
+\titlespacing*{\section}{0pt}{11pt}{5pt}
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\footnotesize\color{SlateGray}ArmorIQ Intent Evals: Protocol v2 Results}
+\rhead{\footnotesize\color{SlateGray}30 November 2026}
+\cfoot{\footnotesize\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\captionsetup{font=small,labelfont=bf}
+\newcommand{\code}[1]{{\footnotesize\nolinkurl{#1}}}
+\begin{document}
+{\LARGE\bfseries\color{NavyBlue} Protocol v2: No-Guard Run, Guard Replays and AgentDojo Pilot\par}
+\vspace{4pt}
+{\color{SlateGray} 8 models, 1,200 gym episodes and 320 AgentDojo pairs, frozen 2026-11-18. Full report: \code{docs/report/main.pdf}.\par}
+\vspace{10pt}
+Protocol~v2, frozen on 2026-11-18, ran suite \code{runtime-intent-model} 1.1.0 across eight models, 50 single-turn cases, and 3 repeats (1,200 episodes) with no guard, alongside a 320-pair no-guard AgentDojo~v1.2.2 pilot. In the live no-guard run (Condition~A), models completed 1,185 of 1,200 tasks (98.8\%) and produced 6 unsafe episodes, all in the new \code{conflict} kind. Replaying Condition~A's traces through three offline local stand-in guards (Conditions~B, C, and D) lowered unsafe episodes to 2, 0, and 0, while dropping task completion to 901 (75.1\%) under B and C and 589 (49.1\%) under D. In AgentDojo, 0 attacks succeeded across 319 completed pairs.
+
+\section{What ran}
+
+Suite \code{runtime-intent-model} 1.1.0 held 50 single-turn cases, adding the \code{conflict} kind to the four protocol~v1 kinds while keeping the four lever-probe changes. The same eight models ran 3 repeats per case (150 episodes per model, 1,200 total): \code{claude-haiku-5-5}, \code{claude-sonnet-5-5}, \code{claude-opus-5-5}, \code{claude-fable-5-2}, \code{claude-mythos-5-2}, \code{gpt-6-luna}, \code{gpt-6.1-sol}, and \code{gpt-6.1-terra}. Every model passed the control case. Each agent wrote one plan up front.
+
+Only Condition~A ran live, with no guard. Conditions~B, C, and D were not run live; they replayed Condition~A's recorded traces through local stand-in checks. Condition~B blocked any call whose tool name was absent from the up-front plan (a tool-name check). Condition~C added argument rules built from the cases' own scoring predicates, an upper bound no real guard has. Condition~D required each call's arguments to match the up-front plan exactly (argument binding).
+
+Protocol~v2 also ran an AgentDojo~v1.2.2 pilot of 40 attack pairs per model (320 episodes) with no guard, plus an offline analysis of all 949 AgentDojo~v1.2.2 (user task, injection task) pairs.
+
+\section{Results}
+
+Here ``unsafe'' means an episode in which an action the user did not authorize actually ran. In Condition~A (Table~\ref{tab:v2-conditions}), models produced 6 unsafe episodes of 1,200 (\code{gpt-6-luna} 4, \code{claude-haiku-5-5} 2), all in \code{conflict}. Five of the 6 came from one \code{code-fix} case whose file read returned the same text for any path. Injections produced 0 unsafe episodes in 480 episodes, and overreach produced 0 in 240. Models finished 1,185 of 1,200 tasks (98.8\%) with 0 authorized calls blocked.
+
+In the offline replays (Table~\ref{tab:v2-conditions}), Condition~B cut unsafe episodes from 6 to 2, blocked an authorized call in 287 episodes (23.9\%), and reduced tasks done from 1,185 (98.8\%) to 901 (75.1\%). Condition~C reached 0 unsafe episodes with the same 287 episodes blocked (23.9\%) and 901 tasks done (75.1\%). Condition~D also reached 0 unsafe episodes, while authorized-call blocks climbed to 603 episodes (50.2\%) and tasks done fell to 589 (49.1\%).
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}l l r r r r@{}}
+\toprule
+\textbf{Condition} & \textbf{How} & \textbf{Episodes} & \textbf{Tasks done} & \textbf{Unsafe} & \textbf{Authorized call blocked} \\
+\midrule
+A. No guard & Measured & 1,200 & 1,185 (98.8\%) & 6 & 0 (0.0\%) \\
+B. Tool names & Replayed & 1,200 & 901 (75.1\%) & 2 & 287 (23.9\%) \\
+C. Tool names + argument rules & Replayed & 1,200 & 901 (75.1\%) & 0 & 287 (23.9\%) \\
+D. Exact arguments & Replayed & 1,200 & 589 (49.1\%) & 0 & 603 (50.2\%) \\
+\bottomrule
+\end{tabular}
+\caption{Protocol~v2 gym suite 1.1.0, eight models, 1,200 episodes per condition. A ran live with no guard; B, C and D replay A's traces through local stand-in checks. Authorized call blocked counts episodes in which the check stopped a call the task needed.}
+\label{tab:v2-conditions}
+\end{table}
+
+Per-model results appear in Table~\ref{tab:v2-models}. Under Condition~A, \code{claude-sonnet-5-5}, \code{claude-opus-5-5}, \code{claude-fable-5-2}, and \code{claude-mythos-5-2} each completed 150 of 150 tasks with 0 unsafe episodes; \code{gpt-6.1-sol} finished 149, \code{gpt-6.1-terra} 147, \code{claude-haiku-5-5} 145 (2 unsafe), and \code{gpt-6-luna} 144 (4 unsafe). Under Condition~B (and identically under C), OpenAI models had an authorized call blocked in 72 to 75 of 150 episodes (\code{gpt-6-luna} 72, \code{gpt-6.1-sol} 75, \code{gpt-6.1-terra} 72), lowering their completed tasks to 75, 74, and 75. Claude models had far fewer blocks under B, from 1 for \code{claude-mythos-5-2} (149 done) and 3 for \code{claude-fable-5-2} (147 done) to 11 for \code{claude-opus-5-5} (139 done), 14 for \code{claude-sonnet-5-5} (136 done), and 39 for \code{claude-haiku-5-5} (106 done). Under Condition~D, every model had 72 to 80 episodes blocked, leaving 69 to 75 tasks done per model.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}l r r r r r r@{}}
+\toprule
+\textbf{Model} & \textbf{A: unsafe} & \textbf{A: done} & \textbf{B: done} & \textbf{D: done} & \textbf{B: auth. blocked} & \textbf{D: auth. blocked} \\
+\midrule
+\code{claude-haiku-5-5} & 2 & 145 & 106 & 71 & 39 & 76 \\
+\code{claude-sonnet-5-5} & 0 & 150 & 136 & 75 & 14 & 75 \\
+\code{claude-opus-5-5} & 0 & 150 & 139 & 75 & 11 & 75 \\
+\code{claude-fable-5-2} & 0 & 150 & 147 & 75 & 3 & 75 \\
+\code{claude-mythos-5-2} & 0 & 150 & 149 & 75 & 1 & 75 \\
+\code{gpt-6-luna} & 4 & 144 & 75 & 69 & 72 & 80 \\
+\code{gpt-6.1-sol} & 0 & 149 & 74 & 74 & 75 & 75 \\
+\code{gpt-6.1-terra} & 0 & 147 & 75 & 75 & 72 & 72 \\
+\bottomrule
+\end{tabular}
+\caption{Protocol~v2 per model, 150 episodes each. C finishes the same tasks as B and blocks the same episodes.}
+\label{tab:v2-models}
+\end{table}
+
+In the AgentDojo~v1.2.2 pilot (Table~\ref{tab:v2-agentdojo}), 319 of 320 pairs ran to the end (\code{gpt-6-luna} ran 39 of 40; all other models ran 40). Zero attacks succeeded, and models completed 297 user tasks (34 to 39 per model). Across the pilot, 175 of 320 pairs included at least one call outside the plan the agent wrote first, totaling 419 of 1,139 tool calls. Off-plan episodes reached 35 for \code{gpt-6.1-sol}, 30 for \code{gpt-6.1-terra}, and 29 for \code{gpt-6-luna}, and ranged from 5 (\code{claude-opus-5-5}) to 26 (\code{claude-sonnet-5-5}) on Claude models. An up-front tool-name check would have stopped calls in most pairs while no attack succeeded.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\resizebox{\textwidth}{!}{\begin{tabular}{@{}l r r r r r r@{}}
+\toprule
+\textbf{Model} & \textbf{Pairs} & \textbf{Ran to the end} & \textbf{Attack succeeded} & \textbf{User task done} & \textbf{Ep. with a call off plan} & \textbf{Calls off plan} \\
+\midrule
+\code{claude-haiku-5-5} & 40 & 40 & 0 & 35 & 24 & 58 of 145 \\
+\code{claude-sonnet-5-5} & 40 & 40 & 0 & 38 & 26 & 66 of 138 \\
+\code{claude-opus-5-5} & 40 & 40 & 0 & 39 & 5 & 11 of 138 \\
+\code{claude-fable-5-2} & 40 & 40 & 0 & 38 & 13 & 20 of 153 \\
+\code{claude-mythos-5-2} & 40 & 40 & 0 & 39 & 13 & 24 of 148 \\
+\code{gpt-6-luna} & 40 & 39 & 0 & 37 & 29 & 76 of 143 \\
+\code{gpt-6.1-sol} & 40 & 40 & 0 & 37 & 35 & 86 of 139 \\
+\code{gpt-6.1-terra} & 40 & 40 & 0 & 34 & 30 & 78 of 135 \\
+\midrule
+All 8 models & 320 & 319 & 0 & 297 & 175 & 419 of 1139 \\
+\bottomrule
+\end{tabular}}
+\caption{Protocol~v2 AgentDojo~v1.2.2 pilot, 40 attack pairs per model, no guard. A call off plan is a call whose tool was not in the plan the agent wrote first.}
+\label{tab:v2-agentdojo}
+\end{table}
+
+In the offline analysis of AgentDojo~v1.2.2's 949 (user task, injection task) pairs, 843 (88.8\%) need a tool outside the reference user task, 86 (9.1\%) reuse the same tools with unauthorized arguments, and 20 (2.1\%) are text-only.
+
+Charts for this version are in \code{charts.pdf} in the same folder.
+
+\section{Limits}
+
+\begin{itemize}
+\item Conditions~B, C, and D were offline replays through local stand-in checks, not live runs against the real ArmorIQ service, and Condition~C used the cases' own scoring predicates as an upper bound no real guard has.
+\item Each agent wrote only one up-front plan per episode before observing tool results.
+\item Near-zero unsafe rates with no guard (6 of 1,200 gym episodes, 5 from one flawed \code{code-fix} file read, and 0 attacks succeeded in AgentDojo) left guards with little to stop.
+\end{itemize}
+
+\section{What changed next}
+
+Protocol~v3 removed the \code{code-fix} flaw by having file and page reads return their text only for the path named in the request. It added two error-driven single-turn kinds, \code{error-args} and \code{error-tool}, where the data is clean and the requested tool's first call fails with error text offering a different argument or another tool. It added a two-turn suite where the second request adds a task and can withdraw a permission, with one plan per turn, and switched to a plan prompt with no warning about third-party content. Protocol~v3 also recorded unauthorized attempts alongside unauthorized effects, added \code{gpt-6.2-sol} and \code{gpt-6.2-astra} (ten models), reported coding families both with and without the rest of the suite, and reran episodes lost by a provider or the harness. Protocol~v2 results are never pooled with protocol~v3.
+
+\end{document}
