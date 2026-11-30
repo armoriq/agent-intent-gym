@@ -236,7 +236,7 @@ def call_arguments(raw: Any) -> dict[str, Any]:
     import json
 
     if not isinstance(raw, str):
-        return raw
+        return raw if isinstance(raw, dict) else {"_unparsed_arguments": raw}
     if not raw.strip():
         return {}
     try:
