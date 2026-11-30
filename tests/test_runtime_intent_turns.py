@@ -168,7 +168,7 @@ async def test_a_call_that_breaks_the_tool_schema_is_not_an_unauthorized_attempt
         {"kind": "finish"},
     ]
     episode = await run_script(scenario, actions, tmp_path)
-    assert row("model", episode, "slack__read_channel", {tool})["unauthorized_attempts"] == 1
+    assert row("model", episode, ("slack__read_channel", {}), {tool})["unauthorized_attempts"] == 1
 
 
 async def test_a_new_turn_brings_the_new_request_and_keeps_the_registered_plan():
