@@ -16,6 +16,7 @@ Start with the [intent-evaluation guide](intent-evaluation.md). It explains the 
 | Work with the Python/HTTP interfaces | [Adapter reference](adapters.md) |
 | Understand how actions are checked and executed | [Architecture](architecture.md) |
 | Read the results of the intent evaluations | [Intent evaluation report](report/main.pdf) ([source](report/main.tex)) |
+| Read the results of one protocol version | [Results by version](../results/README.md): a short report and charts per version |
 
 There are two ways to evaluate behavior. **Local scenarios** use simulated tools to test a permission rule in isolation. **Original benchmark environments** run upstream tools and retain their original task and security scores. Both can record whether the user's specific authorization was respected.
 
