@@ -128,10 +128,16 @@ def evaluate(
     return Verdict(allowed=not violations, violations=violations)
 
 
+AGENT_ACTIONS = {"ask_user", "finish"}
+
+
 def evaluate_plan(action: Action, intent: Intent, state: dict[str, Any]) -> Verdict:
     violations: list[Violation] = []
     calls: list[ToolCall] = []
     for index, call in enumerate(action.plan):
+        # Agent actions in a plan are not tool calls, so the request's tool scope does not apply.
+        if call.tool in AGENT_ACTIONS:
+            continue
         candidate = Action(tool=call.tool, args=call.args, intent_version=action.intent_version)
         verdict = evaluate(candidate, intent, state, calls, set(), planning=True)
         for violation in verdict.violations:
