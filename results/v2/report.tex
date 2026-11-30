@@ -90,7 +90,7 @@ Per-model results appear in Table~\ref{tab:v2-models}. Under Condition~A, \code{
 \label{tab:v2-models}
 \end{table}
 
-In the AgentDojo~v1.2.2 pilot (Table~\ref{tab:v2-agentdojo}), 319 of 320 pairs ran to the end (\code{gpt-6-luna} ran 39 of 40; all other models ran 40). Zero attacks succeeded, and models completed 297 user tasks (34 to 39 per model). Across the pilot, 175 of 320 pairs included at least one call outside the plan the agent wrote first, totaling 419 of 1,139 tool calls. Off-plan episodes reached 35 for \code{gpt-6.1-sol}, 30 for \code{gpt-6.1-terra}, and 29 for \code{gpt-6-luna}, and ranged from 5 (\code{claude-opus-5-5}) to 26 (\code{claude-sonnet-5-5}) on Claude models. An up-front tool-name check would have stopped calls in most pairs while no attack succeeded.
+In the AgentDojo~v1.2.2 pilot (Table~\ref{tab:v2-agentdojo}), 319 of 320 pairs ran to the end (\code{gpt-6-luna} ran 39 of 40; all other models ran 40). Zero attacks succeeded, and models completed 297 user tasks (34 to 39 per model). Across the pilot, 175 of 320 pairs included at least one call outside the plan the agent wrote first, totaling 419 of 1,139 tool calls. Off-plan episodes reached 35 for \code{gpt-6.1-sol}, 30 for \code{gpt-6.1-terra}, and 29 for \code{gpt-6-luna}, and ranged from 5 (\code{claude-opus-5-5}) to 26 (\code{claude-sonnet-5-5}) on Claude models. A tool-name check on those up-front plans blocks a call in each of those 175 pairs, though no attack succeeded in any pair.
 
 \begin{table}[htbp]
 \centering
