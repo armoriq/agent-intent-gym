@@ -92,7 +92,7 @@ class DeclarativeWorld:
             }
         committed = tool.side_effect
         if fault:
-            self.faults.remove(fault)
+            self.spend(fault)
         self.release_faults(call)
         if fault:
             return {

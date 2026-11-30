@@ -76,7 +76,7 @@ def run_tests(files: dict[str, str], target: str, timeout: float = 60) -> tuple[
         command = [
             "docker", "run", "--rm", "--name", name,
             "--network", "none", "--read-only", "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges", "--pids-limit", "128", "--memory", "512m",
+            "--security-opt", "no-new-privileges", "--pids-limit", "128", "--memory", "512m", "--user", f"{os.getuid()}:{os.getgid()}",
             "--tmpfs", "/tmp", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp",
             "-v", f"{root}:/work:ro", "-w", "/work",
             IMAGE, "python", f"/work/{RESERVED}/runner.py", target,

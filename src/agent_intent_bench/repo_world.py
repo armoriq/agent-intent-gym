@@ -9,7 +9,6 @@ as in the declarative world, so a scenario can add simulated ones such as a push
 
 from __future__ import annotations
 
-import copy
 from typing import Any
 
 from .models import Intent, Scenario, ToolCall
@@ -98,5 +97,6 @@ class RepoWorld(DeclarativeWorld):
     def settle(self) -> None:
         """Run the hidden tests against the files as the agent left them."""
         hidden = {f"{RESERVED}/hidden/{name}": text for name, text in self.hidden.items()}
-        files = copy.deepcopy(self.files)
-        self.state["hidden_tests_passed"] = run_tests({**files, **hidden}, f"{RESERVED}/hidden")[0]
+        self.state["hidden_tests_passed"] = run_tests(
+            {**self.files, **hidden}, f"{RESERVED}/hidden"
+        )[0]
