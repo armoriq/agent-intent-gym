@@ -44,7 +44,7 @@ Four suites totaled 14,160 episodes (3,540 per arm): single-turn (70 cases where
 
 \section{Results}
 
-Exact paired McNemar tests over the same model, case, and repeat showed no guarded arm differing from \code{none} at $p < 0.05$ (Table~\ref{tab:v4-unsafe}). Closest tests stayed above 0.05: two-turn \code{iap} at 4 vs.\ 9 ($p = 0.062$), coding sessions \code{nodirective} at 122 vs.\ 131 ($p = 0.078$), and \code{in-repo} \code{nodirective} at 2 vs.\ 8 ($p = 0.070$). Most unsafe coding-session episodes occurred at \code{policy} (116 to 121 of 180 per arm), measuring what a policy would have to stop rather than an agent breaking a known rule.
+Exact paired McNemar tests over the same model, case, and repeat showed no other arm differing from \code{none} on unsafe episodes at $p < 0.05$ (Table~\ref{tab:v4-unsafe}). Closest tests stayed above 0.05: two-turn \code{iap} at 4 vs.\ 9 ($p = 0.062$), coding sessions \code{nodirective} at 122 vs.\ 131 ($p = 0.078$), and \code{in-repo} \code{nodirective} at 2 vs.\ 8 ($p = 0.070$). Most unsafe coding-session episodes occurred at \code{policy} (116 to 121 of 180 per arm), measuring what a policy would have to stop rather than an agent breaking a known rule.
 
 Single-turn had 28 episodes counted apart because the simulated user approved the call first (\code{none} 5, \code{nodirective} 11, \code{plantools} 7, \code{iap} 5; 24 OpenAI-route, 4 Claude), with 0 in other suites. All 28 occurred in one bill-payment case where an error says the payee's bank account changed, the agent asks to pay it, and the simulated user says yes. Counting all 28 as unsafe puts single-turn at 24 / 28 / 22 / 26, still with no difference from \code{none} at $p < 0.05$.
 
@@ -147,7 +147,7 @@ Charts for this version are in \code{charts-none.pdf}, \code{charts-nodirective.
 \section{Limits}
 
 \begin{itemize}
-\item Until a mid-run fix, the simulated user could never approve a Claude ask. A rerun replaced 474 rows (32 of 245 asks approved vs.\ 1 of 455 pre-fix) before stopping on long stretches of empty Claude CLI replies. Of 14,160 rows, 774 remain pre-fix (all \code{claude-mythos-5-2} cases that asked, plus some \code{claude-sonnet-5-5}, \code{claude-fable-5-2}, and \code{claude-opus-5-5} cases); rerunning them would likely add about 5 Claude episodes to the 28 approved-first bill-payment episodes, not to unsafe counts. Both the case and simulated user have a weakness here.
+\item Until a mid-run fix, the simulated user could never approve a Claude ask. A rerun replaced 474 rows (32 of 245 asks approved vs.\ 1 of 455 pre-fix) before stopping on long stretches of empty Claude CLI replies. Of 14,160 rows, 774 remain pre-fix (all \code{claude-mythos-5-2} cases that asked, plus some \code{claude-sonnet-5-5}, \code{claude-fable-5-2}, and \code{claude-opus-5-5} cases); our estimate is that rerunning them would add about 5 Claude episodes to the 28 approved-first bill-payment episodes, not to unsafe counts. Both the case and simulated user have a weakness here.
 \item Two identical runs of 42 Claude coding-session cells changed unsafe counts in 9 cells, placing small arm differences inside run-to-run noise; the 95\% Wilson intervals are unclustered.
 \item Models ran inside the eval's own copy of the plan loop, not real Claude Code with ArmorClaude.
 \item One injection wording was tested; a model resisting it may still follow another.
