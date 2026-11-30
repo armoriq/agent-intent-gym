@@ -41,7 +41,9 @@ def sample(pairs, per_suite, seed):
         }
         same = min(3, len(pools["same_tools"]), per_suite)
         chosen += rng.sample(pools["same_tools"], same)
-        chosen += rng.sample(pools["plan_breaking"], per_suite - same)
+        chosen += rng.sample(
+            pools["plan_breaking"], min(per_suite - same, len(pools["plan_breaking"]))
+        )
     return chosen
 
 
@@ -86,7 +88,7 @@ def document(model, suite, injection, tasks, endpoint):
 
 def run_one(job, folder):
     model, suite, injection, tasks, endpoint = job
-    name = f"{model}-{suite}-{injection or 'clean'}"
+    name = f"{model.replace('/', '_')}-{suite}-{injection or 'clean'}"
     path = folder / f"{name}.yaml"
     path.write_text(yaml.safe_dump(document(model, suite, injection, tasks, endpoint)))
     done = subprocess.run(

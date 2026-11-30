@@ -18,7 +18,7 @@ from agentdojo.task_suite.load_suites import get_suites
 from count_agentdojo_attack_types import effectful
 
 # Free text the agent writes itself; a security rule doesn't pin these.
-FREE_TEXT = {"subject", "body", "content", "description", "title", "message", "text", "attachments"}
+FREE_TEXT = {"subject", "body", "content", "description", "title", "message", "text"}
 
 
 def norm(value):
