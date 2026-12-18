@@ -10,15 +10,14 @@ On a fresh checkout, copy [.env.example](../.env.example) to `.env`, then `chmod
 | --- | --- |
 | `ARMORIQ_API_KEY`, `ARMORIQ_USER_EMAIL` | Backend authentication and evaluated user |
 | `ARMORIQ_AGENT_ID` | Registered agent ID; must match the CLI configuration's `identity.agent_id` when policies target a specific agent |
-| `ARMORIQ_IAP_ENDPOINT`, `ARMORIQ_BACKEND_ENDPOINT`, `ARMORIQ_PROXY_ENDPOINT` | Optional endpoint overrides; blank uses SDK defaults |
-| `ARMORIQ_SDK_MODE` | `sdk` backend enforcement; `local` captured-token snapshot checking |
+| `ARMORIQ_BACKEND_URL`, `ARMORIQ_PROXY_URL`, `ARMORIQ_CSRG_URL` | Optional endpoint overrides; blank uses SDK defaults |
 | `MODEL_NAME`, `MODEL_API_KEY` | Agent model and optional provider key |
 | `MODEL_PROTOCOL`, `MODEL_BASE_URL` | Native agent: `ollama` or `chat-completions`, with API base |
 | `MODEL_COMPATIBLE_BASE_URL` | Local gym agent's compatible Chat Completions base |
 
 Defaults use local Ollama with `qwen2.5:3b` at port 11434. A remote compatible provider needs its model name, key, and API base in both URL settings. Endpoints must support the recipe's tool calling, JSON response, seed, and token-limit parameters; otherwise use your own [adapter](adapters.md).
 
-CLI, API, runners, and workers load the working directory's `.env`; process variables win. Restart the workbench after editing credentials. Secrets stay as environment references in saved configurations. Both SDK checking modes need credentials for plan capture/token issuance; report `sdk` and `local` results separately.
+CLI, API, runners, and workers load the working directory's `.env`; process variables win. Restart the workbench after editing credentials. Secrets stay as environment references in saved configurations.
 
 ## 2. Run a local intent suite
 

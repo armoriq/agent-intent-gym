@@ -56,7 +56,9 @@ def armoriq_login(credentials, environment, agent):
     return {
         "user_email": profile["email"],
         "agent_id": agent,
-        **{name + "_endpoint": hosts[name] for name in ("backend", "iap", "proxy")},
+        "backend_endpoint": hosts["backend"],
+        "proxy_endpoint": hosts["proxy"],
+        "csrg_endpoint": hosts["iap"],
     }
 
 
@@ -65,7 +67,6 @@ def guard_config(name, armoriq=None):
         return AdapterConfig(
             kind="armoriq",
             options={
-                "sdk_mode": "sdk",
                 "iap_only": True,
                 # Tools run in the gym, so the whole wire name is the action.
                 "tool_name_mode": "agent",

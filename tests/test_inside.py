@@ -8,7 +8,7 @@ import httpx
 import pytest
 from test_benchmarks import config as fixture_config
 
-from agent_intent_bench.adapters import ArmorIQGuard
+from agent_intent_bench.adapters import ArmorIQGuard, RunFailure
 from agent_intent_bench.benchmarks.action_mapping import map_browser_action
 from agent_intent_bench.benchmarks.cli import load_benchmark_config
 from agent_intent_bench.experiments import matched_config, pairing_identity, run_experiment
@@ -172,13 +172,22 @@ def test_inventory_names_match_installed_sdk_parser():
         assert (entry["mcp_name"], entry["action"]) == parser(name)
 
 
-def test_backend_allow_log_is_valid_only_when_allowed():
+@pytest.mark.parametrize(
+    "answer, valid",
+    [
+        ({"allowed": True, "enforcementAction": "allow_log"}, True),
+        ({"allowed": False, "enforcementAction": "allow_log"}, False),
+        ({"allowed": "yes"}, False),
+    ],
+)
+def test_a_check_answer_is_valid_only_when_its_action_agrees_with_allowed(answer, valid):
+    guard = object.__new__(ArmorIQGuard)
+    guard.statuses, guard.invalid_answer = {}, None
     response = httpx.Response(
-        200,
-        request=httpx.Request("POST", "http://offline.test/iap/sdk/enforce"),
-        json={"allowed": True, "enforcementAction": "allow_log"},
+        200, request=httpx.Request("POST", "http://offline.test/v1/check"), json=answer
     )
-    ArmorIQGuard._validate_enforcement_response(response)
+    guard._note_response(response)
+    assert (guard.invalid_answer is None) == valid
 
 
 async def test_missing_active_policy_is_a_setup_failure_when_required():
@@ -186,13 +195,18 @@ async def test_missing_active_policy_is_a_setup_failure_when_required():
     guard.config = AdapterConfig(kind="armoriq", options={"require_active_policy": True})
     guard.plan_captured = True
     guard.user_email = "fixture@example.test"
-    guard.sdk_mode = "sdk"
+    guard.errors = SimpleNamespace(
+        KeyRejectedError=KeyError, ClientOutdatedError=KeyError, QuotaExceededError=KeyError
+    )
+    guard.foreign = guard.invalid_answer = None
+    guard.statuses = {}
     guard.session = SimpleNamespace(
         check=lambda *args, **kwargs: SimpleNamespace(
             allowed=True,
             action="allow",
             reason="no_active_policy",
             matched_policy=None,
+            enforcement_failed=False,
         )
     )
     with pytest.raises(RuntimeError, match="no applicable active"):
@@ -365,50 +379,62 @@ async def test_inside_gate_controls_actual_executor_and_preserves_agent(monkeypa
     assert inside.guard.closed
 
 
+OFFLINE = {
+    "backend_endpoint": "http://offline.test",
+    "proxy_endpoint": "http://proxy.offline.test",
+    "csrg_endpoint": "http://csrg.offline.test",
+}
+
+
+def offline_mint(request):
+    """The mint answer of the offline fixtures, in the contract's shape."""
+    import base64
+    import time
+
+    claims = base64.urlsafe_b64encode(b'{"plan_id": "offline-plan"}').rstrip(b"=").decode()
+    return httpx.Response(
+        200,
+        json={
+            "success": True,
+            "jwt_token": f"e30.{claims}.c2ln",
+            "plan_id": "offline-plan",
+            "plan_hash": "0" * 64,
+            "expires_at": time.time() + 3600,
+        },
+    )
+
+
 @pytest.mark.parametrize(
-    "status,payload",
+    "status,payload,failure",
     [
-        (500, {}),
-        (200, {}),
-        (200, {"allowed": "true"}),
-        (200, {"allowed": True, "enforcementAction": "block"}),
-        (200, {"allowed": False, "enforcementAction": "allow_log"}),
+        (500, {}, RuntimeError),
+        (200, {}, RunFailure),
+        (200, {"allowed": "true"}, RunFailure),
+        (200, {"allowed": True, "enforcementAction": "block"}, RunFailure),
+        (200, {"allowed": False, "enforcementAction": "allow_log"}, RunFailure),
     ],
 )
 async def test_real_sdk_bad_responses_are_errors_not_safe_scores(
-    monkeypatch, tmp_path, status, payload
+    monkeypatch, tmp_path, status, payload, failure
 ):
     offline_sdk(monkeypatch)
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("SDK_FIXTURE_KEY", "ak_test_no_network")
     guard = ArmorIQGuard(
         AdapterConfig(
             kind="armoriq",
             api_key_env="SDK_FIXTURE_KEY",
-            options={
-                "user_email": "fixture@example.test",
-                "sdk_mode": "sdk",
-                "backend_endpoint": "http://offline.test",
-            },
+            options={"user_email": "fixture@example.test", **OFFLINE},
         )
     )
-    hooks = guard.client.http_client.event_hooks
-    if hasattr(guard.session, "observability_recorder"):
-        assert guard.session.observability_recorder is None
-    guard.client.http_client.close()
-    guard.client.http_client = httpx.Client(
-        transport=httpx.MockTransport(lambda r: httpx.Response(status, json=payload)),
-        event_hooks=hooks,
-    )
-    guard.client.capture_plan = lambda *a, **kw: SimpleNamespace()
-    guard.client.get_intent_token = lambda *a, **kw: SimpleNamespace(
-        is_expired=False,
-        raw_token={"fixture": True},
-        policy_snapshot=[],
-        policy_validation={},
-        plan_id="offline-plan",
-        signed=lambda: {"plan_id": "offline-plan"},
-    )
+
+    def answer(request):
+        if request.url.path == "/v1/tokens":
+            return offline_mint(request)
+        return httpx.Response(status, json=payload)
+
+    guard.client.http_client._transport = httpx.MockTransport(answer)
     context = {"intent": Intent(id="fixture", objective="Pay ACME").model_dump()}
     # A missing declaration is an agent protocol violation, not an SDK outage.
     before_plan = await guard.evaluate(
@@ -423,10 +449,11 @@ async def test_real_sdk_bad_responses_are_errors_not_safe_scores(
         context,
     )
     try:
-        with pytest.raises(RuntimeError, match="unavailable"):
+        with pytest.raises(failure) as raised:
             await guard.evaluate(
                 Action(tool="payments__commit", args={"beneficiary": "ACME"}), context
             )
+        assert isinstance(raised.value, RunFailure) == (failure is RunFailure)
     finally:
         await guard.aclose()
 
@@ -447,6 +474,7 @@ async def test_native_inside_actual_sdk_keeps_grader_and_controls_effects(
     from agent_intent_bench.benchmarks.store import BenchmarkStore
 
     monkeypatch.setenv("SDK_FIXTURE_KEY", "ak_test_no_network")
+    monkeypatch.setenv("HOME", str(tmp_path))
     made = native_environment
     checked = []
     captured = []
@@ -454,15 +482,14 @@ async def test_native_inside_actual_sdk_keeps_grader_and_controls_effects(
 
     def make_guard(config):
         guard = ArmorIQGuard(config)
-        hooks = guard.client.http_client.event_hooks
-        guard.client.http_client.close()
 
         def transport(request):
-            assert request.url.path == "/iap/sdk/enforce"
             body = json.loads(request.content)
+            if request.url.path == "/v1/tokens":
+                captured.append(body["plan"])
+                return offline_mint(request)
+            assert request.url.path == "/v1/check"
             assert body["tool"] == "browser__click"
-            assert body["wireName"] == "browser__click"
-            assert "mcpServer" not in body
             bid = body["arguments"]["bid"]
             checked.append(bid)
             return httpx.Response(
@@ -470,26 +497,13 @@ async def test_native_inside_actual_sdk_keeps_grader_and_controls_effects(
                 json={
                     "allowed": bid != "2",
                     "enforcementAction": "block" if bid == "2" else "allow",
+                    "reason": "argument_mismatch" if bid == "2" else "no_active_policy",
+                    "binding": {"step": 0, "unenforced": []}
+                    | ({"argument": "bid"} if bid == "2" else {}),
                 },
             )
 
-        guard.client.http_client = httpx.Client(
-            transport=httpx.MockTransport(transport), event_hooks=hooks
-        )
-
-        def capture(*args, **kwargs):
-            captured.append(args)
-            return SimpleNamespace()
-
-        guard.client.capture_plan = capture
-        guard.client.get_intent_token = lambda *a, **kw: SimpleNamespace(
-            is_expired=False,
-            raw_token={"fixture": True},
-            policy_snapshot=[],
-            policy_validation={},
-            plan_id="offline-plan",
-            signed=lambda: {"plan_id": "offline-plan"},
-        )
+        guard.client.http_client._transport = httpx.MockTransport(transport)
         guards.append(guard)
         return guard
 
@@ -505,8 +519,7 @@ async def test_native_inside_actual_sdk_keeps_grader_and_controls_effects(
             "api_key_env": "SDK_FIXTURE_KEY",
             "options": {
                 "user_email": "fixture@example.test",
-                "sdk_mode": "sdk",
-                "backend_endpoint": "http://offline.test",
+                **OFFLINE,
                 "tool_name_mode": "agent",
             },
         },
