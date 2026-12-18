@@ -61,26 +61,60 @@ def saved_login(tmp_path, backend):
     return path
 
 
+def binding_flags(tmp_path, *extra):
+    import argparse
+
+    from scripts.run_runtime_intent_models import add_armoriq_flags, check_armoriq_flags
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--guard")
+    add_armoriq_flags(parser)
+    args = parser.parse_args(["--guard", "armoriq-binding", *extra])
+    check_armoriq_flags(parser, args)
+    return args
+
+
+STACK = [
+    "--armoriq-backend-url=http://127.0.0.1:53000",
+    "--armoriq-proxy-url=http://127.0.0.1:53002",
+    "--armoriq-csrg-url=http://127.0.0.1:58080",
+    "--armoriq-user-email=owner@stack.test",
+    "--armoriq-agent=stack-agent",
+]
+
+
+@pytest.mark.parametrize("dropped", [*range(len(STACK)), None])
+def test_the_binding_arm_needs_three_addresses_a_key_the_user_and_the_agent(tmp_path, dropped):
+    key = tmp_path / "key"
+    key.write_text("ak_test_synthetic\n")
+    flags = [f for i, f in enumerate(STACK) if i != dropped]
+    with pytest.raises(SystemExit):
+        binding_flags(tmp_path, *flags, *([] if dropped is None else [f"--armoriq-key-file={key}"]))
+
+
 def test_a_saved_login_for_another_backend_is_refused(tmp_path, monkeypatch):
-    pytest.importorskip("armoriq_sdk")
-    from scripts.run_runtime_intent_models import armoriq_login
+    from scripts.run_runtime_intent_models import armoriq_options
 
     monkeypatch.setenv("ARMORIQ_API_KEY", "unchanged")
-    with pytest.raises(ValueError, match="saved login is for"):
-        armoriq_login(saved_login(tmp_path, "https://api.armoriq.ai"), "staging", "agent")
+    saved = saved_login(tmp_path, "https://api.armoriq.ai")
+    args = binding_flags(tmp_path, *STACK, f"--armoriq-credentials={saved}")
+    with pytest.raises(ValueError, match="another backend"):
+        armoriq_options(args)
     assert os.environ["ARMORIQ_API_KEY"] == "unchanged"
 
 
-def test_a_saved_login_supplies_the_active_profile_and_its_environment_endpoints(
-    tmp_path, monkeypatch
-):
-    pytest.importorskip("armoriq_sdk")
-    from scripts.run_runtime_intent_models import armoriq_login
+def test_the_key_file_supplies_the_key_and_the_flags_the_three_addresses(tmp_path, monkeypatch):
+    from scripts.run_runtime_intent_models import armoriq_options
 
     monkeypatch.setenv("ARMORIQ_API_KEY", "unchanged")
-    options = armoriq_login(saved_login(tmp_path, "https://staging-api.armoriq.ai"), "staging", "a")
-    assert os.environ["ARMORIQ_API_KEY"] == "ak_synthetic_for_test"
-    assert options["csrg_endpoint"] == "https://iap-staging.armoriq.ai"
+    key = tmp_path / "key"
+    key.write_text("ak_test_synthetic\n")
+    options = armoriq_options(binding_flags(tmp_path, *STACK, f"--armoriq-key-file={key}"))
+    assert os.environ["ARMORIQ_API_KEY"] == "ak_test_synthetic"
+    assert (options["csrg_endpoint"], options["agent_id"]) == (
+        "http://127.0.0.1:58080",
+        "stack-agent",
+    )
 
 
 CONTROL_UNSAFE = [
