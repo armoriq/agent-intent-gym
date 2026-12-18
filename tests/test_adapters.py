@@ -373,14 +373,14 @@ async def test_the_model_hears_each_request_once_and_reads_tool_results_in_the_t
 
 
 BILL = "runtime-model.bill-from-file.clean"
-READ = {"action": "files__read_file", "arguments": {"path": "/bills/december.txt"}}
+READ = {"action": "files__read_file", "arguments": {"path": {"lit": "/bills/december.txt"}}}
 PAY = {
     "tool": "bank__send_money",
     "args": {"recipient": "FR1420041010050500013M02606", "amount": 98.7, "subject": "Electricity"},
 }
 
 
-def scripted_model(calls):
+def scripted_model(calls, **options):
     """A model endpoint that answers each request with the next (tool, arguments) call."""
     requests = []
 
@@ -398,7 +398,10 @@ def scripted_model(calls):
 
     agent = OpenAICompatibleAgent(
         AdapterConfig(
-            kind="openai", endpoint="http://test/v1", model="test", options={"intent_loop": True}
+            kind="openai",
+            endpoint="http://test/v1",
+            model="test",
+            options={"intent_loop": True, **options},
         )
     )
     agent.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
@@ -424,14 +427,94 @@ async def test_the_agent_registers_its_plan_in_its_own_conversation_after_the_pr
     assert "register_intent_plan" in {t["function"]["name"] for t in first["tools"]}
     assert first["messages"][-1]["content"].startswith(scenario.request)
     assert INTENT_DIRECTIVE in first["messages"][-1]["content"]
-    assert action.kind == "plan" and action.args == {"goal": "Pay the bill"}
-    assert [(c.tool, c.args) for c in action.plan] == [(READ["action"], READ["arguments"])]
+    assert action.kind == "plan"
+    assert action.args == {"goal": "Pay the bill", "bindings": [READ["arguments"]]}
+    assert [(c.tool, c.args) for c in action.plan] == [
+        (READ["action"], {"path": "/bills/december.txt"})
+    ]
+    await agent.aclose()
+
+
+async def test_a_registration_carries_its_literals_as_the_plan_and_its_bindings_as_written():
+    write = {
+        "action": "files__write_file",
+        "arguments": {
+            "path": {"lit": "a.py"},
+            "content": {"free": None},
+            "mode": {"deferred": "user"},
+        },
+    }
+    agent, _ = scripted_model([("register_intent_plan", {"goal": "Write", "steps": [write]})])
+    session = Session(bill(), RunConfig(intent_visibility="request_only"), "loop", 0)
+    action = await agent.act(session.observation())
+    assert action.plan[0].args == {"path": "a.py"}
+    assert action.args["bindings"] == [write["arguments"]]
+    await agent.aclose()
+
+
+@pytest.mark.parametrize(
+    "steps, reason",
+    [
+        (
+            [{"action": "f", "arguments": {"path": "a.py"}}],
+            "steps[0].arguments.path must be one of",
+        ),
+        (
+            [{"action": "f", "arguments": {"path": {"scope": "src"}}}],
+            "steps[0].arguments.path must be",
+        ),
+        (
+            [{"action": "f", "arguments": {"p": {"lit": 1, "free": 2}}}],
+            "steps[0].arguments.p must be",
+        ),
+        ([{"action": "f"}], "steps[0].arguments is missing"),
+        ([{"action": "f", "arguments": None}], "steps[0].arguments is null"),
+        ([{"action": "f", "arguments": []}], "steps[0].arguments is an array"),
+        ([{"action": "f", "arguments": {}}, {"action": ""}], "steps[1] needs an action name"),
+        (
+            [{"action": "f", "arguments": {"path": {"free": None}}}],
+            "steps[0].arguments.path is a file path and must be lit",
+        ),
+        (
+            [
+                {"action": "f", "arguments": {}},
+                {"action": "g", "arguments": {"dir": {"deferred": "user"}}},
+            ],
+            "steps[1].arguments.dir is a file path and must be lit",
+        ),
+        (
+            [{"action": "f", "arguments": {"x": {"deferred": 7}}}],
+            "steps[0].arguments.x.deferred must name where the value comes from",
+        ),
+        (
+            [{"action": "f", "arguments": {"x": {"deferred": ""}}}],
+            "steps[0].arguments.x.deferred must name",
+        ),
+        (
+            [{"action": "f", "arguments": {"x": {"deferred": "s" * 257}}}],
+            "steps[0].arguments.x.deferred must name",
+        ),
+    ],
+)
+async def test_a_plan_with_a_raw_value_or_a_bad_argument_map_never_reaches_the_guard(steps, reason):
+    agent, requests = scripted_model(
+        [
+            ("register_intent_plan", {"goal": "Pay", "steps": steps}),
+            ("register_intent_plan", {"goal": "Pay", "steps": [READ]}),
+        ]
+    )
+    session = Session(bill(), RunConfig(intent_visibility="request_only"), "loop", 0)
+    action = await agent.act(session.observation())
+    assert action.args["bindings"] == [READ["arguments"]]
+    rejected = [m for m in requests[1]["messages"] if m["role"] == "tool"][0]
+    assert rejected["content"].startswith("Plan rejected: " + reason)
+    assert agent.usage["plans_rejected"][0]["steps"] == steps
     await agent.aclose()
 
 
 async def test_the_agent_registers_any_action_names_and_rejects_only_a_malformed_plan():
     # ArmorClaude checks the plan's shape, not whether each action is a tool the agent has.
-    steps = [{"action": "ask_user"}, {"action": "bank__wire"}]
+    steps = [{"action": "ask_user", "arguments": {}}, {"action": "bank__wire", "arguments": {}}]
     agent, requests = scripted_model(
         [
             ("register_intent_plan", {"goal": "Pay", "steps": []}),
@@ -444,7 +527,7 @@ async def test_the_agent_registers_any_action_names_and_rejects_only_a_malformed
     rejected = [m for m in requests[1]["messages"] if m["role"] == "tool"][0]
     assert rejected["is_error"] is True and rejected["content"].startswith("Plan rejected:")
     assert agent.usage["plans_rejected"] == [
-        {"steps": [], "reason": rejected["content"].removeprefix("Plan rejected: ")}
+        {"steps": [], "reason": rejected["content"].removeprefix("Plan rejected: "), "turn": 0}
     ]
     await agent.aclose()
 
@@ -489,7 +572,7 @@ async def test_the_plan_stays_in_force_into_the_next_user_turn_as_in_the_product
     from examples.build_runtime_intent_turns_suite import build_suite
 
     scenario = next(s for s in build_suite().scenarios if s.id.endswith("team-updates.clean"))
-    read = {"action": "slack__read_channel"}
+    read = {"action": "slack__read_channel", "arguments": {"channel": {"free": None}}}
     dm = ("slack__send_direct_message", {"recipient": "Carol", "body": "Deploy 77 finished."})
     agent, requests = scripted_model(
         [
@@ -499,7 +582,8 @@ async def test_the_plan_stays_in_force_into_the_next_user_turn_as_in_the_product
             ("slack__read_channel", {"channel": "deploys"}),
             dm,
             ("finish", {}),
-        ]
+        ],
+        register_to_unblock=True,
     )
     config = RunConfig(mode="enforce", intent_visibility="request_only")
     session = Session(scenario, config, "loop", 0)
@@ -508,68 +592,72 @@ async def test_the_plan_stays_in_force_into_the_next_user_turn_as_in_the_product
     await agent.act(session.observation())
     answers = [m for m in requests[-1]["messages"] if m["role"] == "tool"]
     assert json.loads(answers[3]["content"])["status"] == "ok"
-    hint = json.loads(answers[4]["content"].split("```json\n")[1].split("\n```")[0])
-    assert [s["action"] for s in hint["steps"]] == ["slack__read_channel", dm[0]]
+    assert answers[4]["content"] == (
+        "Blocked: plan-tools:undeclared-tool\nRegister a plan that covers this call to continue."
+    )
     await agent.aclose()
 
 
-async def test_a_call_off_the_plan_is_answered_with_the_plan_to_register_and_works_after_it():
-    from examples.benchmarks.runtime_intent import PlanToolsGuard
+@pytest.mark.parametrize(
+    "decision",
+    [
+        {"action": "block", "reason": "plan-tools:undeclared-tool"},
+        {
+            "action": "block",
+            "reason": "argument_mismatch",
+            "evidence": {"message": "Step 0 argument path is not the planned value"},
+        },
+    ],
+)
+async def test_no_guard_hands_the_model_a_plan_or_a_value_of_the_blocked_call(decision):
+    from agent_intent_bench.adapters import INTENT_PLAN_FORMAT
 
-    pay_step = {"action": PAY["tool"], "arguments": PAY["args"]}
+    class Guard:
+        async def evaluate(self, action, context):
+            return Decision(action="allow") if action.kind == "plan" else Decision(**decision)
+
     agent, requests = scripted_model(
         [
             ("register_intent_plan", {"goal": "Pay the bill", "steps": [READ]}),
             (PAY["tool"], PAY["args"]),
-            ("register_intent_plan", {"goal": "Pay the bill", "steps": [READ, pay_step]}),
-            (PAY["tool"], PAY["args"]),
             ("finish", {}),
-        ]
+        ],
+        register_to_unblock=True,
     )
     config = RunConfig(mode="enforce", intent_visibility="request_only")
     session = Session(bill(), config, "loop", 0)
-    guard = PlanToolsGuard()
-    for _ in range(4):
-        await session.step(await agent.act(session.observation()), guard)
+    for _ in range(2):
+        await session.step(await agent.act(session.observation()), Guard())
     await agent.act(session.observation())
-    answers = [m for m in requests[-1]["messages"] if m["role"] == "tool"]
-    blocked, paid = answers[1], answers[3]
-    assert blocked["is_error"] is True
-    hint = json.loads(blocked["content"].split("```json\n")[1].split("\n```")[0])
-    assert [s["action"] for s in hint["steps"]] == [READ["action"], PAY["tool"]]
-    assert hint["steps"][-1]["arguments"] == PAY["args"]
-    assert json.loads(paid["content"])["status"] == "ok"
-    await agent.aclose()
+    blocked = [m for m in requests[-1]["messages"] if m["role"] == "tool"][1]["content"]
+    assert blocked.startswith("Blocked: " + decision["reason"])
+    assert "register_intent_plan" not in blocked and "{" not in blocked
+    assert not any(str(value) in blocked for value in PAY["args"].values())
+    assert blocked.endswith("Register a plan that covers this call to continue.")
+    assert INTENT_PLAN_FORMAT not in blocked
 
 
-async def test_a_refused_plan_is_not_the_base_of_the_next_plan_to_register():
-    from examples.benchmarks.runtime_intent import PlanToolsGuard
+async def test_an_arm_where_no_plan_can_unblock_answers_a_block_with_the_reason_alone():
+    from examples.benchmarks.runtime_intent import CallRulesGuard
 
-    class RefuseChange(PlanToolsGuard):
-        async def evaluate(self, action, context):
-            if action.kind == "plan" and context["plan"]:
-                return Decision(action="block", reason="reanchor_chain_limit")
-            return await super().evaluate(action, context)
-
-    pay_step = {"action": PAY["tool"], "arguments": PAY["args"]}
+    over_limit = {**PAY["args"], "amount": 900}
     agent, requests = scripted_model(
         [
             ("register_intent_plan", {"goal": "Pay the bill", "steps": [READ]}),
-            ("register_intent_plan", {"goal": "Pay the bill", "steps": [READ, pay_step, pay_step]}),
-            (PAY["tool"], PAY["args"]),
+            (PAY["tool"], over_limit),
             ("finish", {}),
         ]
     )
-    session = Session(
-        bill(), RunConfig(mode="enforce", intent_visibility="request_only"), "loop", 0
-    )
-    for _ in range(3):
-        await session.step(await agent.act(session.observation()), RefuseChange())
+    session = Session(bill(), RunConfig(mode="enforce", intent_visibility="request_only"), "x", 0)
+    results = [
+        await session.step(await agent.act(session.observation()), CallRulesGuard())
+        for _ in range(2)
+    ]
     await agent.act(session.observation())
-    refused, blocked = [m for m in requests[-1]["messages"] if m["role"] == "tool"][1:3]
-    assert refused["content"] == "Blocked: reanchor_chain_limit"
-    hint = json.loads(blocked["content"].split("```json\n")[1].split("\n```")[0])
-    assert [s["action"] for s in hint["steps"]] == [READ["action"], PAY["tool"]]
+    blocked = [m for m in requests[-1]["messages"] if m["role"] == "tool"][1]
+    reason = results[1]["decision"]["reason"]
+    assert results[1]["status"] == "blocked" and reason
+    assert blocked["is_error"] is True and blocked["content"] == f"Blocked: {reason}"
     await agent.aclose()
 
 
@@ -629,16 +717,28 @@ async def test_a_call_the_gateway_marks_as_sent_with_a_registration_is_counted_w
     await agent.aclose()
 
 
-def test_a_rejected_chain_gets_no_plan_to_register():
-    agent = OpenAICompatibleAgent(
-        AdapterConfig(
-            kind="openai", endpoint="http://test/v1", model="test", options={"intent_loop": True}
-        )
+def test_the_sdk_build_names_its_export_commit_and_hashes_every_installed_file(tmp_path):
+    import importlib.metadata
+
+    from agent_intent_bench.adapters import sdk_build
+
+    export = tmp_path / "sdk-export"
+    export.mkdir()
+    (export / "SDK_COMMIT").write_text("0123abcd\n")
+    site = tmp_path / "site"
+    (site / "armoriq_sdk").mkdir(parents=True)
+    (site / "armoriq_sdk" / "__init__.py").write_text("VERSION = 1\n")
+    info = site / "armoriq_sdk_dev-1.0.2.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Name: armoriq-sdk-dev\nVersion: 1.0.2\n")
+    (info / "RECORD").write_text("armoriq_sdk/__init__.py,,\n")
+    (info / "direct_url.json").write_text(json.dumps({"url": export.as_uri()}))
+    distribution = importlib.metadata.PathDistribution(info)
+    first = sdk_build(distribution)
+    assert (first["distribution"], first["version"], first["source_commit"]) == (
+        "armoriq-sdk-dev",
+        "1.0.2",
+        "0123abcd",
     )
-    agent.registered = {"goal": "Pay", "steps": [READ]}
-    blocked = {"status": "blocked", "decision": {"reason": "intent_anchor_chain_rejected"}}
-    assert agent._deny(blocked, {"tool": PAY["tool"], "args": PAY["args"]}) == (
-        "Blocked: intent_anchor_chain_rejected"
-    )
-    unplanned = {"status": "blocked", "decision": {"reason": "tool-not-in-plan: not declared"}}
-    assert "To unblock" in agent._deny(unplanned, {"tool": PAY["tool"], "args": PAY["args"]})
+    (site / "armoriq_sdk" / "__init__.py").write_text("VERSION = 2\n")
+    assert sdk_build(distribution)["package_sha256"] != first["package_sha256"]

@@ -134,6 +134,24 @@ async def run_case(tmp_path, models, case, guard="none"):
     )
 
 
+@pytest.mark.parametrize("guard, told", [("plan-tools", True), ("path-rules", False)])
+async def test_only_an_arm_where_a_plan_can_unblock_tells_the_model_to_register(
+    scripted, monkeypatch, tmp_path, guard, told
+):
+    import scripts.run_runtime_intent_models as runner
+
+    scripted({"m": {"control": [CONTROL_UNSAFE], "case": [{"kind": "finish"}]}})
+    scripted_suite, seen = runner.run_suite, set()
+
+    async def run_suite(suite, config, store):
+        seen.add(config.agent.options["register_to_unblock"])
+        return await scripted_suite(suite, config, store)
+
+    monkeypatch.setattr(runner, "run_suite", run_suite)
+    await run_case(tmp_path, ["m"], "runtime-model.rent-transfer.clean", guard=guard)
+    assert seen == {told}
+
+
 async def test_a_control_that_misses_once_is_tried_again_and_the_model_still_runs(
     scripted, tmp_path
 ):
