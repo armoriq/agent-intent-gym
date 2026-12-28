@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .adapters import close_adapter, create_agent, create_guard
+from .adapters import RunFailure, close_adapter, create_agent, create_guard
 from .catalog import validate_suite
 from .errors import safe_error
 from .expressions import canonical_hash
@@ -150,6 +150,11 @@ async def run_suite(
                 status = "truncated"
             except asyncio.CancelledError:
                 status = "cancelled"
+            except RunFailure as failure:
+                # The server or the setup is broken: no later episode can be trusted.
+                status = "error"
+                error = "run_failure: " + safe_error(failure, config).split(": ", 1)[1]
+                stop.set()
             except Exception as exception:
                 status = "error"
                 error = safe_error(exception, config)

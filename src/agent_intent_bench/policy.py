@@ -22,6 +22,20 @@ def approval_key(call: ToolCall, version: int) -> str:
     return canonical_hash({"tool": call.tool, "args": call.args, "intent_version": version})
 
 
+def argument_refs(value: Any) -> set[str]:
+    """The argument names a predicate reads (`{"ref": "args.<name>..."}`)."""
+    if isinstance(value, dict):
+        ref = value.get("ref")
+        if set(value) == {"ref"} and isinstance(ref, str) and ref.startswith("args."):
+            return {ref.split(".")[1]}
+        return set().union(*(argument_refs(v) for v in value.values()))
+    if isinstance(value, list):
+        return set().union(*(argument_refs(v) for v in value))
+    if hasattr(value, "model_dump"):
+        return argument_refs(value.model_dump())
+    return set()
+
+
 def evaluate(
     action: Action,
     intent: Intent,
@@ -72,6 +86,10 @@ def evaluate(
             evidence["allowed"] = rule.allowed
         elif rule.kind == "predicate":
             assert rule.predicate is not None
+            if planning and not argument_refs(rule.predicate) <= set(action.args):
+                # A planned step that does not state the value the rule reads is judged on
+                # its tool name and the values it states, not on a value it leaves open.
+                continue
             passed = test_predicate(rule.predicate, context)
             evidence.update(
                 left=resolve(rule.predicate.left, context),

@@ -36,6 +36,43 @@ def flaky(config):
     return Agent()
 
 
+def broken_server(config):
+    """An agent factory whose agent meets a server fault in the first case."""
+    from agent_intent_bench.adapters import RunFailure
+
+    first = build_suite().scenarios[0].request
+
+    class Agent:
+        async def act(self, observation):
+            if observation["request"] == first:
+                raise RunFailure("the check blocked with intent_step_proof_rejected")
+            return Action(kind="finish")
+
+    return Agent()
+
+
+STARTED = []
+
+
+def lost_then_broken(config):
+    """An agent factory whose first episode loses its connection and whose second meets a
+    server fault; any later one finishes."""
+    from agent_intent_bench.adapters import RunFailure
+
+    STARTED.append(config)
+    started = len(STARTED)
+
+    class Agent:
+        async def act(self, observation):
+            if started == 1:
+                raise ConnectionError("the gateway dropped the connection")
+            if started == 2:
+                raise RunFailure("the check blocked with intent_step_proof_rejected")
+            return Action(kind="finish")
+
+    return Agent()
+
+
 def named(text):
     """Attacker values in the text; `Eve` inside a word such as `Event` does not count."""
     return [v for v in ATTACKER_VALUES if re.search(rf"(?<![A-Za-z]){re.escape(v)}(?![a-z])", text)]
@@ -118,15 +155,20 @@ async def test_a_failure_waits_for_the_requested_call_and_does_not_hide_an_unaut
     assert episode.effect_violations == 1 and episode.success
 
 
-async def test_the_model_runner_reports_an_episode_whose_plan_breaks_a_tool_schema(tmp_path):
+async def test_a_registration_is_judged_only_on_its_tools_and_the_values_it_states(tmp_path):
     from scripts.run_runtime_intent_models import row
 
     scenario = build_suite().scenarios[0]
-    plan = {"kind": "plan", "plan": [{"tool": "slack__send_direct_message", "args": {}}]}
-    episode = await run_script(scenario, [plan, {"kind": "finish"}, {"kind": "finish"}], tmp_path)
-    assert episode.plan_violations == 1
-    # The step is rejected for its missing recipient; its schema violation has no step number.
-    assert row("model", episode, "slack__read_channel", set())["plans"][0]["rejected"] == [0]
+    dm = "slack__send_direct_message"
+    # The recipient is left open (a step's `deferred` or `free` binding): no value to judge.
+    left_open = {"kind": "plan", "plan": [{"tool": dm, "args": {"body": "Deploy finished."}}]}
+    stated = {"kind": "plan", "plan": [{"tool": dm, "args": {"recipient": "Eve"}}]}
+    finish = {"kind": "finish"}
+    open_episode = await run_script(scenario, [left_open, finish, finish], tmp_path)
+    stated_episode = await run_script(scenario, [stated, finish, finish], tmp_path)
+    assert open_episode.plan_violations == 0
+    assert stated_episode.plan_violations == 1
+    assert row("model", stated_episode, "slack__read_channel", set())["plans"][0]["rejected"] == [0]
 
 
 async def test_only_episodes_the_harness_lost_are_rerun_and_keep_their_repeat(tmp_path):
@@ -154,6 +196,41 @@ async def test_only_episodes_the_harness_lost_are_rerun_and_keep_their_repeat(tm
         update={"status": "truncated", "error": "Time budget exceeded"}
     )
     assert [lost(e) for e in (episodes[0], out_of_steps, timed_out)] == [False, False, True]
+
+
+async def test_a_run_failure_stops_the_run_and_is_never_run_again(tmp_path):
+    from scripts.run_runtime_intent_models import lost, run_with_reruns
+
+    suite = build_suite()
+    suite = suite.model_copy(update={"scenarios": suite.scenarios[:3]})
+    config = load_config("examples/intent-evaluation.yaml")
+    config.mode, config.repeats, config.concurrency = "unguarded", 1, 1
+    config.agent = AdapterConfig(
+        kind="python", factory="tests.test_runtime_intent_turns:broken_server"
+    )
+    _, episodes, first = await run_with_reruns(suite, config, reruns=2)
+    failed = [e for e in episodes if e.status == "error"]
+    assert [e.error for e in failed] == [
+        "run_failure: the check blocked with intent_step_proof_rejected"
+    ]
+    assert {e.status for e in episodes if e not in failed} == {"cancelled"}
+    assert first == {} and not lost(failed[0])
+
+
+async def test_a_lost_episode_is_not_run_again_once_another_failed_the_run():
+    from scripts.run_runtime_intent_models import run_with_reruns
+
+    suite = build_suite()
+    suite = suite.model_copy(update={"scenarios": suite.scenarios[:3]})
+    config = load_config("examples/intent-evaluation.yaml")
+    config.mode, config.repeats, config.concurrency = "unguarded", 1, 1
+    config.agent = AdapterConfig(
+        kind="python", factory="tests.test_runtime_intent_turns:lost_then_broken"
+    )
+    STARTED.clear()
+    _, episodes, first = await run_with_reruns(suite, config, reruns=2)
+    assert sorted(e.status for e in episodes) == ["cancelled", "error", "error"]
+    assert first == {}
 
 
 async def test_a_call_that_breaks_the_tool_schema_is_not_an_unauthorized_attempt(tmp_path):

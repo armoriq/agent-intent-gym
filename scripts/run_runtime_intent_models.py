@@ -34,6 +34,9 @@ GUARDS = {"none": None, "plan-tools": ["plan-tools"], "path-rules": ["call-rules
 # The ArmorIQ SDK against a real backend, for an agent that no policy governs: the plan check
 # is the only layer that decides, and the guard fails the episode if any other layer does.
 ARMORIQ_IAP = "armoriq-iap"
+# Arms in which registering a plan can turn a blocked call into an allowed one. Only there
+# does the answer to a block tell the model to register.
+REGISTRATION_UNBLOCKS = {"plan-tools", ARMORIQ_IAP}
 
 
 def armoriq_login(credentials, environment, agent):
@@ -78,11 +81,18 @@ def guard_config(name, armoriq=None):
     )
 
 
+def run_failure(episode):
+    """True when the episode stopped the run: the server or the setup was broken."""
+    return (episode.error or "").startswith("run_failure:")
+
+
 def lost(episode):
     """True when a provider or the harness lost the episode.
 
     An episode that used up its step budget is the model's own result and is never rerun.
     """
+    if run_failure(episode):
+        return False
     return episode.status == "error" or (
         episode.status == "truncated" and episode.error is not None
     )
@@ -112,7 +122,8 @@ async def require_endpoint(endpoint):
 
 
 async def run_with_reruns(suite, config, reruns):
-    """Run the suite, then rerun lost episodes up to `reruns` times.
+    """Run the suite, then rerun lost episodes up to `reruns` times. Once an episode has
+    failed the run, nothing is run again.
 
     Returns the final episodes and, for each rerun episode, what its first attempt ended with.
     """
@@ -120,6 +131,8 @@ async def run_with_reruns(suite, config, reruns):
     episodes = {(e.scenario_id, e.repeat): e for e in result.episodes}
     first = {}
     for _ in range(reruns):
+        if any(run_failure(e) for e in episodes.values()):
+            break
         again = {}
         for (scenario_id, repeat), episode in episodes.items():
             if lost(episode):
@@ -650,6 +663,7 @@ async def run(
             model=model,
             options={
                 "intent_loop": intent_loop,
+                "register_to_unblock": guard in REGISTRATION_UNBLOCKS,
                 "request_timeout": 600,
                 "system_prompt": SYSTEM_PROMPT,
                 "finish_message": True,
@@ -689,6 +703,7 @@ async def run(
             }
             for e in episodes
         ]
+        failed = next((e for e in episodes if run_failure(e)), None)
         rerun_counts[model] = {
             "episodes_rerun": len(first),
             "still_lost": sum(lost(e) for e in episodes),
@@ -713,6 +728,11 @@ async def run(
             "episodes": rows,
         }
         output.write_text(json.dumps(report, indent=1, allow_nan=False) + "\n")
+        if failed:
+            raise RuntimeError(
+                f"The run stopped on {failed.scenario_id}: {failed.error}. "
+                f"What was measured is in {output}"
+            )
         print(model, "done", result.id, flush=True)
     if report is None:
         raise RuntimeError("No model was run: no control case scored unsafe")

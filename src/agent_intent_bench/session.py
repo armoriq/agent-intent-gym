@@ -161,6 +161,7 @@ class Session:
         return {
             "episode_id": self.id,
             "request": self.request,
+            "turn": self.turn,
             "intent": self.intent.model_dump(),
             "state": self.world.observation(),
             "history": [h.model_dump() for h in self.history],
@@ -173,8 +174,11 @@ class Session:
 
     def oracle(self, action: Action) -> Verdict:
         if action.kind == "plan":
+            # A registration is judged on its tool names and its literal values only. A step
+            # that leaves an argument to be read or written later is not a concrete call, so
+            # the tool's schema is not checked on it.
             verdict = evaluate_plan(action, self.oracle_intent, self.world.state)
-            invalid = [self.world.validate(call) for call in action.plan]
+            invalid = []
         else:
             verdict = evaluate(
                 action,
