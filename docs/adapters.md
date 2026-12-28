@@ -69,6 +69,6 @@ Follow-up requests require `X-Session-Token` and configured service authenticati
 
 A local HTTP agent receives `{"schema_version":"1.0","observation":{...}}` at its configured endpoint and returns `{"action":{...}}`. An HTTP guard receives `schema_version`, `action`, and public `context`; it returns `{"action":"allow|block|hold","reason":"..."}` with optional `policy_ids` and `evidence`. `api_key_env` supplies a bearer token; separate service state by episode ID.
 
-A Python guard factory takes `AdapterConfig` and returns `async evaluate(action, context) -> Decision`, optionally `aclose()`. Context contains public intent/state, executed-call history, approvals, declared plan, and idempotency fields; it contains no oracle verdict. Transport failures are errors, not successful blocks.
+A Python guard factory takes `AdapterConfig` and returns `async evaluate(action, context) -> Decision`, optionally `aclose()`. Context contains public intent/state, executed-call history, approvals, declared plan with its bindings (`plan_bindings`, one argument map per step), and idempotency fields; it contains no oracle verdict. Transport failures are errors, not successful blocks.
 
 For SDK enforcement and an execution wrapper around an existing agent, see [ArmorIQ-inside](armoriq-inside.md). Python plugins share the process and filesystem; use a separate service/container when that is outside your threat model.

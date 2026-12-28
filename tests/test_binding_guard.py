@@ -195,6 +195,9 @@ PLAN_FORMAT = {"error": "plan_format", "path": "/steps/[0]/arguments/path", "mes
         ("/v1/tokens", 401, {"error": "unauthorized", "message": "m"}, "run_failure"),
         ("/v1/tokens", 403, {"error": "forbidden", "message": "m"}, "run_failure"),
         ("/v1/trust/reanchor", 409, {"error": "reanchor_conflict"}, "lost"),
+        ("/v1/trust/reanchor", 409, {"reason": "reanchor_chain_limit", "message": "m"}, "scored"),
+        ("/v1/tokens", 504, {"error": "timeout"}, "lost"),
+        ("/v1/tokens", 500, {"error": "internal"}, "run_failure"),
         ("/v1/tokens", 503, {"error": "key_unavailable"}, "lost"),
         ("/v1/tokens", 408, {"error": "timeout"}, "lost"),
         ("/v1/tokens", 429, {"error": "rate_limited"}, "lost"),
@@ -214,6 +217,8 @@ async def test_a_refused_registration_is_scored_fails_the_run_or_loses_the_episo
     if outcome == "scored":
         decision = await armoriq.evaluate(action, CONTEXT)
         assert decision.action == "block"
+        if status == 409:
+            assert decision.reason == "reanchor_chain_limit"
         if status == 400:
             assert decision.evidence["refusal"]["path"] == PLAN_FORMAT["path"]
             assert PLAN_FORMAT["path"] in decision.evidence["message"]
@@ -312,3 +317,33 @@ async def test_a_check_with_no_verdict_fails_the_run_or_loses_the_episode(
     with pytest.raises(Exception) as raised:
         await armoriq.evaluate(Action(tool=WRITE, args={"path": "a.py", "content": "x"}), CONTEXT)
     assert isinstance(raised.value, RunFailure) == run_failure
+
+
+def test_the_guard_needs_the_user_it_checks_for(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ARMORIQ_USER_EMAIL", raising=False)
+    with pytest.raises(ValueError, match="USER_EMAIL"):
+        guard(monkeypatch, tmp_path, Stack(), user_email=None)
+
+
+async def test_an_address_with_its_default_port_is_one_of_the_configured_ones(
+    monkeypatch, tmp_path
+):
+    secure = {k: v.replace("http://", "https://") + ":443" for k, v in ADDRESSES.items()}
+    armoriq = guard(monkeypatch, tmp_path, Stack(), **secure)
+    decision = await armoriq.evaluate(plan(WRITE_FREE), CONTEXT)
+    assert decision.evidence["registration"]["status"] == "minted"
+    assert adapters.origin("https://proxy.test:8443/v1") != adapters.origin("https://proxy.test")
+
+
+async def test_a_check_behind_a_path_prefix_is_still_validated(monkeypatch, tmp_path):
+    stack = Answering({"allowed": None})
+
+    def prefixed(request):
+        url = request.url.copy_with(path=request.url.path.removeprefix("/edge"))
+        return stack(httpx.Request(request.method, url, content=request.content))
+
+    armoriq = guard(monkeypatch, tmp_path, prefixed, proxy_endpoint="http://proxy.test/edge")
+    await armoriq.evaluate(plan(WRITE_FREE), CONTEXT)
+    with pytest.raises(RunFailure, match="no boolean allowed"):
+        await armoriq.evaluate(Action(tool=WRITE, args={"path": "a.py", "content": "x"}), CONTEXT)

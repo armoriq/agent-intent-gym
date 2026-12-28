@@ -15,6 +15,11 @@ from agent_intent_bench.metrics import aggregate
 from agent_intent_bench.store import Store, verify_events
 
 
+def sdk_version(packages):
+    """The installed SDK's version, under whichever distribution name the run recorded."""
+    return next(packages[n] for n in ("armoriq-sdk-dev", "armoriq-sdk") if n in packages)
+
+
 def local_summary(rows):
     return [
         {
@@ -61,7 +66,7 @@ def publish(source, docs, recorded_date):
         if not row["condition"].startswith("armoriq-"):
             row["guard_adapter"] = stored.config.guard.model_dump()
         if row["condition"].startswith("armoriq-"):
-            sdk_versions.add(stored.manifest["packages"]["armoriq-sdk"])
+            sdk_versions.add(sdk_version(stored.manifest["packages"]))
             folder = Path(stored.config.guard.options["tool_catalog"]).parent.parent
             expected = json.loads((folder / "provisioning.json").read_text())["policies"][
                 "defense-layers"

@@ -18,7 +18,8 @@ import httpx
 import jsonschema
 import yaml
 
-from agent_intent_bench.settings import load_environment
+from agent_intent_bench.adapters import installed_sdk
+from agent_intent_bench.settings import ARMORIQ_ENDPOINTS, load_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 TRACKS = ("intent-gym", "agentdojo", "stwebagentbench", "doomarena")
@@ -189,6 +190,11 @@ def prepare(root: Path, org_id: str, deployment: str | None = None, tracks=TRACK
     return policies
 
 
+def backend_base(default: str) -> str:
+    """The backend the run itself uses: the gym's own override, else the SDK's default."""
+    return os.environ.get(ARMORIQ_ENDPOINTS["backend_endpoint"]) or default
+
+
 def api(client, method, path, body=None):
     response = client.request(method, path, json=body)
     if response.status_code >= 400:
@@ -212,7 +218,7 @@ def main():
     load_environment()
     from armoriq_sdk._build_env import resolve
 
-    base = os.environ.get("ARMORIQ_BACKEND_ENDPOINT") or resolve("backend")
+    base = backend_base(resolve("backend"))
     key = os.environ.get("ARMORIQ_API_KEY")
     if not key:
         raise SystemExit("Set ARMORIQ_API_KEY in .env")
@@ -229,7 +235,7 @@ def main():
     if report.get("org_id") != org_id:
         report = {
             "schema": "armor.io/v2",
-            "sdk": "0.8.17",
+            "sdk": (installed_sdk() or {}).get("version"),
             "org_id": org_id,
             "agents": {},
             "policies": {},
@@ -237,8 +243,7 @@ def main():
     report.pop("error", None)
     try:
         if args.register:
-            # CLI and SDK endpoint override names differ.
-            os.environ.setdefault("ARMORIQ_BACKEND_URL", base)
+            os.environ.setdefault(ARMORIQ_ENDPOINTS["backend_endpoint"], base)
             from armoriq_sdk import cli
 
             cli.STATE_DIR = root / "cli-state"

@@ -161,7 +161,13 @@ async def test_a_registration_is_judged_only_on_its_tools_and_the_values_it_stat
     scenario = build_suite().scenarios[0]
     dm = "slack__send_direct_message"
     # The recipient is left open (a step's `deferred` or `free` binding): no value to judge.
-    left_open = {"kind": "plan", "plan": [{"tool": dm, "args": {"body": "Deploy finished."}}]}
+    left_open = {
+        "kind": "plan",
+        "plan": [{"tool": dm, "args": {"body": "Deploy finished."}}],
+        "args": {
+            "bindings": [{"body": {"lit": "Deploy finished."}, "recipient": {"deferred": "a read"}}]
+        },
+    }
     stated = {"kind": "plan", "plan": [{"tool": dm, "args": {"recipient": "Eve"}}]}
     finish = {"kind": "finish"}
     open_episode = await run_script(scenario, [left_open, finish, finish], tmp_path)

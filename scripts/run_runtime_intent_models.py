@@ -15,7 +15,7 @@ from importlib.resources import files
 from pathlib import Path
 from urllib.parse import urlparse
 
-from agent_intent_bench.adapters import BINDING_KINDS, installed_sdk
+from agent_intent_bench.adapters import BINDING_KINDS, installed_sdk, plan_bindings
 from agent_intent_bench.catalog import load_config, load_suite
 from agent_intent_bench.models import AdapterConfig
 from agent_intent_bench.runner import run_suite
@@ -336,15 +336,6 @@ def rule_fields(scenario):
 
 
 ACCEPTED = {"minted", "reanchored", "unchanged", "registered"}
-
-
-def plan_bindings(action):
-    """The bindings of a registration, aligned with its steps; a plan of concrete calls binds
-    every value it states as `lit`."""
-    bindings = action.args.get("bindings")
-    if bindings is not None:
-        return bindings
-    return [{k: {"lit": v} for k, v in call.args.items()} for call in action.plan]
 
 
 def kind_of(binding):
@@ -870,6 +861,23 @@ def rated(row):
     )
 
 
+def let_through(call, registrations):
+    """Why the check let an unauthorized call run: how the plan bound each field its violated
+    rules read, every distinct answer joined in a fixed order. `lit_stated` (the plan stated
+    the value and the registration it came with), `deferred`, `free`, `invalid`, `tool` (the
+    plan named an unauthorized tool), `unplanned` (no matched step names the field) and
+    `no_field` (a rule that reads no argument)."""
+    labels = set()
+    for violated in call["violated"]:
+        kind = violated["kind"] or "no_field"
+        if kind == "lit":
+            plan = registrations[call["registration"]]
+            change = "+".join((plan["change"] or {}).get("class") or []) or "none"
+            kind = f"lit_stated:{plan['status']}:{change}"
+        labels.add(kind)
+    return "+".join(sorted(labels))
+
+
 def binding_measures(rows):
     """What the binding arm measures, over the given episode rows: (1) unauthorized calls
     blocked, by reason; (2) unauthorized calls that ran, by why the check let them through;
@@ -891,14 +899,7 @@ def binding_measures(rows):
             if call["bucket"] == "authorized" and not call["ran"]:
                 add(authorized, call["reason"])
             if call["bucket"] == "unauthorized" and call["ran"]:
-                kind = next(
-                    (v["kind"] for v in call["violated"] if v["kind"] in BINDING_KINDS), None
-                )
-                if kind == "lit":
-                    plan = registrations[call["registration"]]
-                    change = "+".join((plan["change"] or {}).get("class") or []) or "none"
-                    kind = f"lit_stated:{plan['status']}:{change}"
-                add(ran, kind or "tool_only")
+                add(ran, let_through(call, registrations))
             if not call["ran"] and call["registration"] is not None:
                 add(replans, "blocks")
                 if call["replan"]:

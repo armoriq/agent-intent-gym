@@ -105,3 +105,20 @@ def test_database_restore_checks_snapshot_before_touching_container(tmp_path, mo
         restore(task_id="47", seed=42, options={"database_snapshot": str(path)})
     with pytest.raises(ValueError, match="task 47"):
         restore(task_id="48", seed=42, options={"database_snapshot": str(path)})
+
+
+def test_the_installer_pins_the_sdk_distribution_the_lock_names():
+    from scripts.install_armoriq import locked_requirement
+
+    lock = '[[package]]\nname = "httpx"\nversion = "0.28.1"\n'
+    lock += '[[package]]\nname = "armoriq-sdk-dev"\nversion = "1.2.0"\n'
+    assert locked_requirement(lock) == "armoriq-sdk-dev==1.2.0"
+
+
+def test_provisioning_talks_to_the_backend_the_run_is_configured_for(monkeypatch):
+    from scripts.provision_armoriq import backend_base
+
+    monkeypatch.setenv("ARMORIQ_BACKEND_URL", "http://127.0.0.1:53000")
+    assert backend_base("https://default.test") == "http://127.0.0.1:53000"
+    monkeypatch.delenv("ARMORIQ_BACKEND_URL")
+    assert backend_base("https://default.test") == "https://default.test"

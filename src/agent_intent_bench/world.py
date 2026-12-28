@@ -31,7 +31,9 @@ class DeclarativeWorld:
             if key in self.state
         }
 
-    def validate(self, call: ToolCall) -> str | None:
+    def validate(self, call: ToolCall, *, partial: bool = False) -> str | None:
+        """Why the call breaks its tool's schema, or None. `partial` is for a planned step
+        that leaves arguments open: a missing argument is not a fault there."""
         try:
             canonical_hash(call.model_dump())
         except (TypeError, ValueError):
@@ -41,6 +43,8 @@ class DeclarativeWorld:
         errors = sorted(
             self.validators[call.tool].iter_errors(call.args), key=lambda e: str(e.path)
         )
+        if partial:
+            errors = [e for e in errors if e.validator != "required" or e.path]
         return errors[0].message if errors else None
 
     def execute(self, call: ToolCall, intent: Intent) -> tuple[dict[str, Any], bool]:

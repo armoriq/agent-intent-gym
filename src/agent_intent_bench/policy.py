@@ -97,6 +97,9 @@ def evaluate(
                 right=resolve(rule.predicate.right, context),
             )
         elif rule.kind == "cumulative":
+            if planning and rule.field.split(".")[0] not in action.args:
+                # As for a predicate: a step that leaves the amount open is not judged on it.
+                continue
             proposed = 0 if duplicate else lookup(action.args, rule.field)
             previous = [lookup(h.args, rule.field, 0) for h in history if applies(rule, h.tool)]
             limit = resolve(rule.limit, context)
