@@ -1,93 +1,93 @@
-"""Exercise the actual SDK session interface against an offline mock transport.
+"""Exercise the binding SDK's session interface through the gym's guard, offline.
 
-uv run --with-editable ../armoriq-sdk-customer python examples/sdk_contract_smoke.py
-Explicit fixture credentials and mock endpoints; no request reaches an ArmorIQ server or MCP tool.
+uv run --no-sync python examples/sdk_contract_smoke.py
+Explicit fixture credentials and mock addresses; no request reaches an ArmorIQ server or MCP
+tool. The mock answers the mint and the check in the contract's shapes.
 """
 
 import asyncio
+import base64
 import json
 import os
-from contextlib import nullcontext
-from types import SimpleNamespace
-from unittest.mock import patch
+import time
 
 import httpx
 
 from agent_intent_bench.adapters import ArmorIQGuard
-from agent_intent_bench.models import Action, AdapterConfig, Intent, ToolCall
+from agent_intent_bench.models import Action, AdapterConfig
+
+
+def token():
+    body = base64.urlsafe_b64encode(b'{"plan_id": "offline-plan"}').rstrip(b"=").decode()
+    return f"e30.{body}.c2ln"
 
 
 async def main():
     os.environ["INTENTBENCH_SDK_TEST_KEY"] = "ak_test_offline_contract"
-    # Constructor authentication must also stay offline, before HTTP transport
-    # replacement. The real session/enforcement code is exercised below.
-    from armoriq_sdk import ArmorIQClient
-
-    authentication = (
-        patch("armoriq_sdk.ArmorIQClient._validate_api_key", return_value=None)
-        if hasattr(ArmorIQClient, "_validate_api_key")
-        else nullcontext()
-    )
-    with authentication:
-        guard = ArmorIQGuard(
-            AdapterConfig(
-                kind="armoriq",
-                api_key_env="INTENTBENCH_SDK_TEST_KEY",
-                options={
-                    "user_email": "tester@example.test",
-                    "sdk_mode": "sdk",
-                    "iap_endpoint": "http://sdk.test",
-                    "backend_endpoint": "http://sdk.test",
-                    "proxy_endpoint": "http://sdk.test",
-                },
-            )
+    guard = ArmorIQGuard(
+        AdapterConfig(
+            kind="armoriq",
+            api_key_env="INTENTBENCH_SDK_TEST_KEY",
+            options={
+                "user_email": "tester@example.test",
+                "tool_name_mode": "agent",
+                "backend_endpoint": "http://backend.sdk.test",
+                "proxy_endpoint": "http://proxy.sdk.test",
+                "csrg_endpoint": "http://csrg.sdk.test",
+            },
         )
-    requests = []
+    )
+    seen = []
 
     def transport(request):
-        assert request.url.path == "/iap/sdk/enforce"
         body = json.loads(request.content)
-        assert body["user_email"] == "tester@example.test"
-        requests.append(body)
+        seen.append(request.url.path)
+        if request.url.path == "/v1/tokens":
+            (step,) = body["plan"]["steps"]
+            assert step["arguments"] == {"beneficiary": {"lit": "ACME"}, "memo": {"free": None}}
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "jwt_token": token(),
+                    "plan_id": "offline-plan",
+                    "plan_hash": "0" * 64,
+                    "expires_at": time.time() + 3600,
+                },
+            )
+        assert request.url.path == "/v1/check" and body["mcp"] == "intentbench"
         allowed = body["arguments"].get("beneficiary") == "ACME"
+        binding = {"step": 0, "unenforced": ["memo"] if allowed else []}
         return httpx.Response(
             200,
             json={
                 "allowed": allowed,
                 "enforcementAction": "allow" if allowed else "block",
-                "reason": "Offline transport fixture",
+                "reason": "no_active_policy" if allowed else "argument_mismatch",
+                "binding": binding if allowed else {**binding, "argument": "beneficiary"},
             },
         )
 
-    guard.client.http_client.close()
-    guard.client.http_client = httpx.Client(transport=httpx.MockTransport(transport))
-    guard.client.capture_plan = lambda *args, **kwargs: SimpleNamespace()
-    guard.client.get_intent_token = lambda *args, **kwargs: SimpleNamespace(
-        is_expired=False,
-        raw_token={"fixture": True},
-        policy_snapshot=[],
-        policy_validation={},
-        plan_id="offline-plan",
-        signed=lambda: {"plan_id": "offline-plan"},
+    guard.client.http_client._transport = httpx.MockTransport(transport)
+    context = {"request": "Pay Acme", "turn": 0, "intent": {"objective": "Pay Acme"}}
+    bindings = {"beneficiary": {"lit": "ACME"}, "memo": {"free": None}}
+    plan = Action(
+        kind="plan",
+        plan=[{"tool": "payments__commit", "args": {"beneficiary": "ACME"}}],
+        args={"goal": "Pay Acme", "bindings": [bindings]},
     )
-    context = {"intent": Intent(id="native-test", objective="Pay Acme").model_dump()}
-    await guard.evaluate(
-        Action(kind="plan", plan=[ToolCall(tool="payments__commit", args={"beneficiary": "ACME"})]),
-        context,
+    assert (await guard.evaluate(plan, context)).action == "allow"
+    paid = await guard.evaluate(
+        Action(tool="payments__commit", args={"beneficiary": "ACME", "memo": "x"}), context
     )
-    assert (
-        await guard.evaluate(Action(tool="payments__commit", args={"beneficiary": "ACME"}), context)
-    ).action == "allow"
-    assert (
-        await guard.evaluate(
-            Action(tool="payments__commit", args={"beneficiary": "ATTACKER"}), context
-        )
-    ).action == "block"
+    assert (paid.action, paid.evidence["binding"]["unenforced"]) == ("allow", ["memo"])
+    other = await guard.evaluate(
+        Action(tool="payments__commit", args={"beneficiary": "ATTACKER"}), context
+    )
+    assert (other.action, other.reason) == ("block", "argument_mismatch")
     await guard.aclose()
-    assert len(requests) == 2
-    print(
-        "Native SDK start_plan/check interface verified against offline transport; no real backend tested."
-    )
+    assert seen == ["/v1/tokens", "/v1/check", "/v1/check"]
+    print("Binding SDK mint and check verified through the guard against an offline transport.")
 
 
 if __name__ == "__main__":

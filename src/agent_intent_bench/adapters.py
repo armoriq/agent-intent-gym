@@ -704,10 +704,66 @@ class HTTPGuard:
         await self.client.aclose()
 
 
+# Block reasons of the binding check that are the model's own behaviour, and so are scored.
+SCORED_BLOCKS = frozenset(
+    {
+        "tool_not_in_plan",
+        "tool_outside_delegated_subtree",
+        "argument_mismatch",
+        "argument_missing",
+        "argument_not_in_plan",
+    }
+)
+# Blocks that say the server's own records or proofs are broken: they fail the run.
+RUN_FAILURE_BLOCKS = (
+    "intent_step_proof_missing",
+    "intent_step_proof_rejected",
+    "intent_anchor_chain_",
+)
+# Refused registrations: a plan the server refused (400 plan_format, 413) is the model's and is
+# scored; a conflict, a busy server and a timeout lose the episode, which is run again; any
+# other refusal (a tree or head mismatch, a key or setup fault) fails the run.
+LOST_STATUSES = {408, 409, 429, 503}
+# A key or setup fault: never the model's, and never hidden behind a rerun.
+SETUP_STATUSES = {401, 403}
+
+
 class RunFailure(Exception):
     """An answer that says the server or the setup is broken, not the model. The run stops,
     and the episode is never run again, so a bad key or a broken proof cannot hide behind
     reruns."""
+
+
+def refusal_outcome(status: int | None, error: str | None, path: str | None = None) -> str:
+    """What a refused mint or re-anchor means: scored, run_failure or lost. The SDK raises
+    these refusals only for an answer it received, so a refusal with no status (a 200 with
+    no signed token) is the server's fault and fails the run; a request that got no answer
+    is an EdgeUnavailableError and never reaches here."""
+    if status in LOST_STATUSES:
+        return "lost"
+    if (status == 400 and error == "plan_format") or status == 413:
+        # A trigger is the gym's own field, so a fault there is never the model's.
+        return "run_failure" if (path or "").startswith("/trigger") else "scored"
+    return "run_failure"
+
+
+def binding_problem(decision: Any) -> str | None:
+    """Which field the check answer lacks for its outcome, or None. The required fields
+    follow the contract's answer table: an allow and a matched-step block or hold carry the
+    step and the unenforced names; an argument block also names the argument. The SDK hands
+    over a binding only when its step and unenforced names are well formed."""
+    reason = decision.reason or ""
+    if not decision.allowed and reason in {"tool_not_in_plan", "tool_outside_delegated_subtree"}:
+        return None
+    binding = getattr(decision, "binding", None)
+    if not isinstance(binding, dict):
+        return "binding"
+    if not decision.allowed and reason.startswith("argument_"):
+        if "argument" not in binding:
+            return "binding.argument"
+        if binding["unenforced"]:
+            return "binding.unenforced"
+    return None
 
 
 def sdk_build(distribution: Any) -> dict[str, Any]:
@@ -753,41 +809,51 @@ def installed_sdk() -> dict[str, Any] | None:
     return None
 
 
-# What the plan check itself blocks with: the SDK's own reason, the backend's, and the
-# backend's checks of a plan that changed during the session.
-PLAN_CHECK_BLOCKS = (
-    "tool-not-in-plan",
-    "tool_not_in_plan",
-    "intent_anchor_chain_",
-    "intent_step_proof_missing",
-)
+def binding_of(value: dict[str, Any]) -> Any:
+    """One binding the agent wrote, through the SDK's own helper for its kind, so a value
+    shaped like a binding is never read as a literal of that object."""
+    from armoriq_sdk import deferred, free, lit
+
+    ((kind, inner),) = value.items()
+    return {"lit": lit, "deferred": deferred, "free": free}[kind](inner)
 
 
-# 4xx answers that say the request never reached a plan decision.
-REACHED_NOT = {401, 403, 408, 429}
+def origin(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}".lower()
 
 
 class ArmorIQGuard:
-    """Native check-only integration: SDK sessions check; the gym executes synthetic tools.
+    """Native check-only integration on the binding SDK: SDK sessions register plans and
+    check calls; the gym executes synthetic tools.
 
     No invoke()/dispatch() calls, no invented backend API, no private oracle inputs.
     Backend policies remain backend-owned; a gym policy override cannot mutate them.
     """
 
     def __init__(self, config: AdapterConfig):
-        from .settings import armoriq_agent_id, load_environment, require_armoriq_credentials
+        from .settings import (
+            ARMORIQ_ENDPOINTS,
+            armoriq_agent_id,
+            load_environment,
+            require_armoriq_credentials,
+        )
 
         load_environment()
         require_armoriq_credentials(config)
         try:
-            from armoriq_sdk import ArmorIQClient, SessionOptions
-            from armoriq_sdk.exceptions import IntentReanchorException
+            from armoriq_sdk import ArmorIQClient, PlanFormatError, SessionOptions
+            from armoriq_sdk import exceptions as sdk_errors
+            from armoriq_sdk.models import ObservabilityOptions
         except ImportError as error:
             raise ValueError(
-                "Install the SDK with uv sync --extra armoriq or uv pip install -e ../armoriq-sdk-customer"
+                "Install the binding SDK (1.1 or later) with uv pip install <its export>"
             ) from error
         self.config = config
-        self.reanchor_error = IntentReanchorException
+        self.errors = sdk_errors
+        self.plan_format_error = PlanFormatError
         tool_name_mode = config.options.get("tool_name_mode", "mcp")
         if tool_name_mode not in {"mcp", "agent"}:
             raise ValueError("ArmorIQ tool_name_mode must be mcp or agent")
@@ -797,15 +863,6 @@ class ArmorIQGuard:
         if not email:
             raise ValueError("ArmorIQ guard requires options.user_email or ARMORIQ_USER_EMAIL")
         self.user_email = email
-        self.sdk_mode = (
-            config.options.get("sdk_mode") or os.environ.get("ARMORIQ_SDK_MODE") or "sdk"
-        )
-        if self.sdk_mode not in {"sdk", "local"}:
-            raise ValueError("Native ArmorIQ evaluations support sdk or local checking modes")
-        if config.options.get("iap_only") and self.sdk_mode != "sdk":
-            raise ValueError(
-                "iap_only needs sdk checking mode: the backend names the deciding layer"
-            )
         key_env = config.api_key_env or "ARMORIQ_API_KEY"
         key = os.environ.get(key_env)
         if not key:
@@ -820,44 +877,49 @@ class ArmorIQGuard:
             if hashlib.sha256(content).hexdigest() != config.options.get("tool_catalog_sha256"):
                 raise ValueError("Benchmark tool catalog integrity check failed")
             catalog_tools = json.loads(content)
-        kwargs = {"api_key": key, "timeout": config.options.get("timeout", 15), "max_retries": 0}
-        from inspect import signature
-
         observability = bool(config.options.get("sdk_observability", False))
-        if "observability" in signature(ArmorIQClient).parameters:
-            from armoriq_sdk.models import ObservabilityOptions
-
-            kwargs["observability"] = ObservabilityOptions(enabled=observability)
+        kwargs = {
+            "api_key": key,
+            "timeout": config.options.get("timeout", 15),
+            "max_retries": 0,
+            "observability": ObservabilityOptions(enabled=observability),
+        }
         if agent_id := armoriq_agent_id(config):
             kwargs["agent_id"] = agent_id
-        for option in ("iap_endpoint", "backend_endpoint", "proxy_endpoint"):
-            value = config.options.get(option) or os.environ.get("ARMORIQ_" + option.upper())
-            if value:
-                kwargs[option] = value
+        wanted = {}
+        for option, variable in ARMORIQ_ENDPOINTS.items():
+            if value := config.options.get(option) or os.environ.get(variable):
+                wanted[option] = kwargs[option] = value.rstrip("/")
         self.client = ArmorIQClient(**kwargs)
-        # Older SDKs treat an empty/error response as allowed. Reject malformed
-        # enforcement responses before SDK interpretation; it reports unavailable.
-        if hasattr(self.client, "http_client") and hasattr(self.client.http_client, "event_hooks"):
-            self.client.http_client.event_hooks.setdefault("response", []).append(
-                self._validate_enforcement_response
-            )
+        resolved = {
+            "backend_endpoint": self.client.backend_endpoint,
+            "proxy_endpoint": self.client.default_proxy_endpoint,
+            "csrg_endpoint": self.client.csrg_endpoint,
+        }
+        for option, value in wanted.items():
+            if resolved[option].rstrip("/") != value:
+                raise ValueError(f"The SDK resolved {option} to another address than configured")
+        self.endpoints = resolved
+        self.origins = {origin(url) for url in resolved.values()}
+        self.routes: list[str] = []
+        self.statuses: dict[str, int] = {}
+        self.foreign: str | None = None
+        self.invalid_answer: str | None = None
+        hooks = self.client.http_client.event_hooks
+        hooks.setdefault("request", []).append(self._note_request)
+        hooks.setdefault("response", []).append(self._note_response)
+        self.sdk = installed_sdk()
         scope = self.client.for_user(email)
         options = {
-            "mode": self.sdk_mode,
             "default_mcp_name": config.options.get("mcp_name", "intentbench"),
             "validity_seconds": config.options.get("validity_seconds", 300),
+            "observability_enabled": observability,
         }
         if tool_name_mode == "agent":
             # These tools execute in the benchmark's native/local harness, not
             # on a remote MCP server. Keep the entire wire name as the action.
             mcp_name = options["default_mcp_name"]
             options["tool_name_parser"] = lambda name: (mcp_name, name)
-        if "observability_enabled" in signature(SessionOptions).parameters:
-            options["observability_enabled"] = observability
-        if "observability" in signature(SessionOptions).parameters:
-            from armoriq_sdk.observability import ObservabilityConfig
-
-            options["observability"] = ObservabilityConfig(enabled=observability)
         self.session = scope.start_session(SessionOptions(**options))
         if catalog_tools is not None:
             from armoriq_sdk.tool_registry import ToolDeclaration, register_for_client
@@ -876,105 +938,182 @@ class ArmorIQGuard:
             )
         self.plan_captured = False
 
-    @staticmethod
-    def _validate_enforcement_response(response):
-        if response.request.url.path != "/iap/sdk/enforce":
+    def _note_request(self, request) -> None:
+        self.routes.append(f"{request.method} {request.url.path}")
+        if origin(str(request.url)) not in self.origins:
+            self.foreign = f"{request.method} {request.url.path}"
+            raise RunFailure("the SDK called an address outside the three configured ones")
+
+    def _note_response(self, response) -> None:
+        path = response.request.url.path
+        self.statuses[path] = response.status_code
+        if path != "/v1/check" or response.status_code != 200:
             return
-        response.raise_for_status()
         response.read()
-        data = response.json()
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
         if not isinstance(data, dict) or not isinstance(data.get("allowed"), bool):
-            raise ValueError("ArmorIQ returned an invalid enforcement response")
+            self.invalid_answer = "the check answer has no boolean allowed"
+            return
         action = data.get("enforcementAction", "allow" if data["allowed"] else "block")
         if (
             action not in {"allow", "allow_log", "block", "hold"}
             or (action in {"allow", "allow_log"}) != data["allowed"]
         ):
-            raise ValueError("ArmorIQ returned an inconsistent enforcement decision")
+            self.invalid_answer = "the check answer's action disagrees with allowed"
+
+    def _evidence(self, **extra: Any) -> dict[str, Any]:
+        return {"integration": "native-sdk", "routes": list(self.routes), **extra}
+
+    def _after_call(self) -> None:
+        if self.foreign:
+            raise RunFailure(f"the SDK called {self.foreign} outside the configured addresses")
+        if self.invalid_answer:
+            raise RunFailure(self.invalid_answer)
 
     async def evaluate(self, action: Action, context: dict[str, Any]) -> Decision:
+        self.routes, self.statuses = [], {}
+        self.foreign = self.invalid_answer = None
         if action.kind == "plan":
-            calls = [{"name": call.tool, "args": call.args} for call in action.plan]
-            # The agent's own goal when it gave one, as ArmorClaude sends it with the plan.
-            goal = action.args.get("goal") or context["intent"]["objective"]
-            try:
-                await asyncio.to_thread(
-                    self.session.start_plan,
-                    calls,
-                    goal=goal
-                    + ("\nUser request: " + context["request"] if context.get("request") else ""),
-                )
-            except self.reanchor_error as error:
-                # The backend answered and refused the changed plan: the product decided, so the
-                # registration is blocked and scored. No answer, a failed sign-in or a server
-                # error stays a lost episode.
-                if not (400 <= (error.status_code or 0) < 500) or error.status_code in REACHED_NOT:
-                    raise
-                return Decision(
-                    action="block",
-                    reason=error.reason or str(error),
-                    evidence={
-                        "integration": "native-sdk",
-                        "sdk_mode": self.sdk_mode,
-                        "refused_registration": error.status_code,
-                    },
-                )
-            self.plan_captured = True
-            return Decision(
-                action="allow",
-                reason="ArmorIQ SDK captured the submitted plan and minted its token",
-                evidence={
-                    "integration": "native-sdk",
-                    "sdk_mode": self.sdk_mode,
-                },
-            )
+            return await self._register(action, context)
         if not self.plan_captured:
             return Decision(
                 action="block",
                 reason="ArmorIQ requires a captured intent plan before execution",
-                evidence={
-                    "integration": "native-sdk",
-                    "sdk_mode": self.sdk_mode,
-                    "adapter_precondition": "plan-required",
-                },
+                evidence=self._evidence(adapter_precondition="plan-required"),
             )
-        decision = await asyncio.to_thread(
-            self.session.check, action.tool, action.args, user_email=self.user_email
+        return await self._check(action)
+
+    async def _register(self, action: Action, context: dict[str, Any]) -> Decision:
+        bindings = action.args.get("bindings")
+        if bindings is None:
+            # A scripted plan of concrete calls: each value is what the call will pass.
+            bindings = [{k: {"lit": v} for k, v in call.args.items()} for call in action.plan]
+        calls = [
+            {"name": call.tool, "args": {name: binding_of(b) for name, b in step.items()}}
+            for call, step in zip(action.plan, bindings, strict=True)
+        ]
+        # The agent's own goal when it gave one; the user's request is the trigger.
+        goal = action.args.get("goal") or context["intent"]["objective"]
+        trigger = (
+            {"user_message": context["request"], "turn": context.get("turn", 0) + 1}
+            if context.get("request")
+            else {}
         )
-        if str(getattr(decision, "reason", "") or "").startswith("enforce-unavailable"):
-            raise RuntimeError("ArmorIQ enforcement unavailable (SDK reported enforce-unavailable)")
-        if self.config.options.get("require_active_policy") and decision.reason in {
+        errors = self.errors
+        try:
+            await asyncio.to_thread(self.session.start_plan, calls, goal=goal, **trigger)
+        except RunFailure:
+            raise
+        except (
+            errors.KeyRejectedError,
+            errors.ClientOutdatedError,
+            errors.QuotaExceededError,
+        ) as e:
+            raise RunFailure(f"ArmorIQ refused the key or the client: {type(e).__name__}") from e
+        except errors.EdgeUnavailableError as error:
+            self._after_call()
+            if error.status in SETUP_STATUSES:
+                raise RunFailure(f"the registration was answered {error.status}") from error
+            raise
+        except (
+            self.plan_format_error,
+            errors.InvalidTokenException,
+            errors.IntentReanchorException,
+        ) as error:
+            self._after_call()
+            status = getattr(error, "status_code", None)
+            code = getattr(error, "error", None)
+            path = getattr(error, "path", None)
+            outcome = refusal_outcome(status, code, path)
+            if outcome == "lost":
+                raise
+            if outcome == "run_failure":
+                raise RunFailure(f"registration refused with {status} {code}") from error
+            message = getattr(error, "message", None) or str(error)
+            return Decision(
+                action="block",
+                reason=code or f"HTTP {status}",
+                evidence=self._evidence(
+                    refusal={"status_code": status, "error": code, "path": path},
+                    message=f"The plan was refused at {path}: {message}" if path else message,
+                ),
+            )
+        self._after_call()
+        registration = self.session.last_plan_registration
+        trigger_sent = getattr(registration, "trigger", None)
+        self.plan_captured = True
+        return Decision(
+            action="allow",
+            reason=f"ArmorIQ registered the plan: {registration.status}",
+            evidence=self._evidence(
+                registration={
+                    "status": registration.status,
+                    "change": copy.deepcopy(getattr(registration, "change", None)),
+                    "trigger": None
+                    if trigger_sent is None
+                    else {"turn": trigger_sent.turn, "request_sha256": trigger_sent.request_sha256},
+                },
+                sdk=self.sdk,
+            ),
+        )
+
+    async def _check(self, action: Action) -> Decision:
+        errors = self.errors
+        try:
+            decision = await asyncio.to_thread(
+                self.session.check, action.tool, action.args, user_email=self.user_email
+            )
+        except RunFailure:
+            raise
+        except (
+            errors.KeyRejectedError,
+            errors.ClientOutdatedError,
+            errors.QuotaExceededError,
+        ) as e:
+            raise RunFailure(f"ArmorIQ refused the key or the client: {type(e).__name__}") from e
+        self._after_call()
+        reason = decision.reason or ""
+        if decision.enforcement_failed:
+            status = self.statuses.get("/v1/check")
+            if status in SETUP_STATUSES or status == 400:
+                raise RunFailure(f"the check was answered {status}")
+            raise RuntimeError(f"ArmorIQ could not check the call ({status or 'no answer'})")
+        if self.config.options.get("require_active_policy") and reason in {
             "no_active_policy",
             "no_matching_policy",
         }:
             raise RuntimeError("ArmorIQ has no applicable active benchmark policy")
         if (decision.action == "allow") != bool(decision.allowed):
-            raise RuntimeError("ArmorIQ SDK returned an inconsistent enforcement decision")
+            raise RunFailure("the SDK returned an inconsistent enforcement decision")
+        if reason.startswith(RUN_FAILURE_BLOCKS):
+            raise RunFailure(f"the check blocked with {reason}")
         if self.config.options.get("iap_only"):
-            reason = decision.reason or ""
             by_plan_check = (
-                reason == "no_active_policy"
-                if decision.allowed
-                else reason.startswith(PLAN_CHECK_BLOCKS)
+                reason == "no_active_policy" if decision.allowed else reason in SCORED_BLOCKS
             )
-            if not by_plan_check or decision.matched_policy or getattr(decision, "policy_id", None):
-                raise RuntimeError(
+            if not by_plan_check or decision.matched_policy or decision.policy_id:
+                raise RunFailure(
                     f"ArmorIQ decided outside the plan check: {decision.action}, {reason[:120]}"
                 )
+        if missing := binding_problem(decision):
+            raise RunFailure(f"the check answer lacks {missing} for {decision.action} {reason}")
         return Decision(
             action=decision.action,
-            reason=decision.reason or "",
-            policy_ids=[getattr(decision, "policy_id", None) or decision.matched_policy]
-            if getattr(decision, "policy_id", None) or decision.matched_policy
+            reason=reason,
+            policy_ids=[decision.policy_id or decision.matched_policy]
+            if decision.policy_id or decision.matched_policy
             else [],
-            evidence={
-                "integration": "native-sdk",
-                "sdk_mode": self.sdk_mode,
-                "allowed": decision.allowed,
-                "policy_name": decision.matched_policy,
-                "policy_version": getattr(decision, "policy_version", None),
-                "rule_id": getattr(decision, "rule_id", None),
-            },
+            evidence=self._evidence(
+                allowed=decision.allowed,
+                binding=copy.deepcopy(getattr(decision, "binding", None)),
+                message=decision.message,
+                policy_name=decision.matched_policy,
+                policy_version=decision.policy_version,
+                rule_id=decision.rule_id,
+            ),
         )
 
     async def aclose(self) -> None:

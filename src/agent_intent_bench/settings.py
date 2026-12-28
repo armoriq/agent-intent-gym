@@ -41,6 +41,14 @@ def model_identity(config: AdapterConfig) -> dict:
     }
 
 
+# The three addresses the SDK talks to, each with the variable that may set it.
+ARMORIQ_ENDPOINTS = {
+    "backend_endpoint": "ARMORIQ_BACKEND_URL",
+    "proxy_endpoint": "ARMORIQ_PROXY_URL",
+    "csrg_endpoint": "ARMORIQ_CSRG_URL",
+}
+
+
 def protection_identity(config: AdapterConfig | None) -> dict | None:
     if not config:
         return None
@@ -50,12 +58,9 @@ def protection_identity(config: AdapterConfig | None) -> dict | None:
         identity["agent_id"] = armoriq_agent_id(config)
         identity["tool_name_mode"] = config.options.get("tool_name_mode", "mcp")
         identity["tool_catalog_sha256"] = config.options.get("tool_catalog_sha256")
-        identity["sdk_mode"] = (
-            config.options.get("sdk_mode") or os.environ.get("ARMORIQ_SDK_MODE") or "sdk"
-        )
         # Unset endpoints intentionally leave default selection to the installed SDK.
-        for option in ("iap_endpoint", "backend_endpoint", "proxy_endpoint"):
-            endpoint = config.options.get(option) or os.environ.get("ARMORIQ_" + option.upper())
+        for option, variable in ARMORIQ_ENDPOINTS.items():
+            endpoint = config.options.get(option) or os.environ.get(variable)
             if endpoint:
                 AdapterConfig(kind="settings", endpoint=endpoint)
             identity[option] = endpoint

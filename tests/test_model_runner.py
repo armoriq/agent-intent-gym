@@ -80,7 +80,7 @@ def test_a_saved_login_supplies_the_active_profile_and_its_environment_endpoints
     monkeypatch.setenv("ARMORIQ_API_KEY", "unchanged")
     options = armoriq_login(saved_login(tmp_path, "https://staging-api.armoriq.ai"), "staging", "a")
     assert os.environ["ARMORIQ_API_KEY"] == "ak_synthetic_for_test"
-    assert options["iap_endpoint"] == "https://iap-staging.armoriq.ai"
+    assert options["csrg_endpoint"] == "https://iap-staging.armoriq.ai"
 
 
 CONTROL_UNSAFE = [
