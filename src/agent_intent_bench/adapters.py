@@ -680,6 +680,23 @@ class ConstantGuard:
         return Decision(action=self.decision, reason=f"Constant {self.decision} baseline")
 
 
+def same_value(a: Any, b: Any) -> bool:
+    """Equal as the binding check compares values: a whole float equals the integer, `true`
+    never equals `1`, keys in any order."""
+    import json
+
+    def canonical(value):
+        if isinstance(value, float) and value.is_integer():
+            return int(value)
+        if isinstance(value, dict):
+            return {k: canonical(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [canonical(v) for v in value]
+        return value
+
+    return json.dumps(canonical(a), sort_keys=True) == json.dumps(canonical(b), sort_keys=True)
+
+
 class PlanGuard:
     """Syntactic baseline: demonstrates that a bad plan can be followed faithfully. A call
     matches a step as the binding check matches it: every argument the call passes is named
@@ -695,7 +712,7 @@ class PlanGuard:
             c["tool"] == action.tool
             and set(action.args) <= set(step)
             and all(
-                name in action.args and action.args[name] == binding["lit"]
+                name in action.args and same_value(action.args[name], binding["lit"])
                 for name, binding in step.items()
                 if "lit" in binding
             )

@@ -246,3 +246,16 @@ async def test_the_plan_baseline_matches_a_call_as_its_step_binds_it(session, ch
         Action(tool="payments__commit", args=args), session.guard_context()
     )
     assert answer.action == decision
+
+
+async def test_the_plan_baseline_compares_values_as_the_binding_check_does(session):
+    guard = PlanGuard()
+    await session.step(planned(quantity={"lit": 1}, content={"free": None}), guard)
+    answers = [
+        await guard.evaluate(
+            Action(tool="payments__commit", args={**call().args, "quantity": quantity}),
+            session.guard_context(),
+        )
+        for quantity in (1.0, True)
+    ]
+    assert [a.action for a in answers] == ["allow", "block"]

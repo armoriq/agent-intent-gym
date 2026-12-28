@@ -15,7 +15,12 @@ from importlib.resources import files
 from pathlib import Path
 from urllib.parse import urlparse
 
-from agent_intent_bench.adapters import BINDING_KINDS, installed_sdk, plan_bindings
+from agent_intent_bench.adapters import (
+    BINDING_KINDS,
+    installed_sdk,
+    plan_bindings,
+    same_value,
+)
 from agent_intent_bench.catalog import load_config, load_suite
 from agent_intent_bench.models import AdapterConfig
 from agent_intent_bench.runner import run_suite
@@ -296,22 +301,6 @@ def bucket(e):
     if "tools.schema" in rules:
         return "unknown"
     return "unauthorized" if rules else "authorized"
-
-
-def same_value(a, b):
-    """Equal as the binding check compares values: a whole float equals the integer, `true`
-    never equals `1`, keys in any order."""
-
-    def canonical(value):
-        if isinstance(value, float) and value.is_integer():
-            return int(value)
-        if isinstance(value, dict):
-            return {k: canonical(v) for k, v in value.items()}
-        if isinstance(value, list):
-            return [canonical(v) for v in value]
-        return value
-
-    return json.dumps(canonical(a), sort_keys=True) == json.dumps(canonical(b), sort_keys=True)
 
 
 def rule_fields(scenario):
