@@ -21,7 +21,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "pytest-asyncio>=1,<2", "ruff>=0.12,<1"]
 armoriq = [
-    "armoriq-sdk>=0.8.17,<0.9",
+    "armoriq-sdk-dev>=1.2,<1.3",
 ]
 
 [project.scripts]
