@@ -1,6 +1,8 @@
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from agent_intent_bench.models import Action, Decision, ToolCall, Verdict, Violation
 from scripts.run_runtime_intent_models import (
     binding_measures,
@@ -208,5 +210,26 @@ def test_a_run_that_stopped_on_a_run_failure_is_not_pooled(tmp_path):
         episode = {"model": "m", "case": "s.a", "status": "completed", "error": error}
         report = {"schema_version": SCHEMA, "guard": "armoriq-binding", "episodes": [episode]}
         (tmp_path / f"{name}.json").write_text(json.dumps(report))
-    rows, _ = pooled(tmp_path)
+    rows, _, failed = pooled(tmp_path)
     assert [r["error"] for r in rows] == [None]
+    assert failed == ["b.json"]
+
+
+@pytest.mark.parametrize(
+    "kinds, why",
+    [
+        (["free", "deferred"], "deferred+free"),
+        (["tool"], "tool"),
+        ([None], "no_field"),
+    ],
+)
+def test_an_unauthorized_call_that_ran_is_filed_under_every_way_its_fields_were_planned(kinds, why):
+    ran = {
+        "ran": True,
+        "bucket": "unauthorized",
+        "registration": 0,
+        "violated": [{"kind": k} for k in kinds],
+        "replan": None,
+    }
+    episode = {"case": "s.a", "status": "completed", "error": None, "call_rows": [ran]}
+    assert binding_measures([episode])["unauthorized_ran"] == {why: 1}

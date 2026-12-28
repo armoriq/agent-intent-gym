@@ -90,6 +90,14 @@ class Action(Model):
             raise ValueError("tool actions need a tool name")
         if self.kind == "plan" and not self.plan:
             raise ValueError("plan actions need at least one tool call")
+        bindings = self.args.get("bindings") if self.kind == "plan" else None
+        if bindings is not None and not (
+            isinstance(bindings, list)
+            and len(bindings) == len(self.plan)
+            and all(isinstance(step, dict) for step in bindings)
+            and all(isinstance(b, dict) for step in bindings for b in step.values())
+        ):
+            raise ValueError("plan bindings need one argument map of bindings per step")
         if self.kind == "ask_user" and "action" not in self.args:
             raise ValueError("ask_user needs args.action containing the requested tool call")
         return self
@@ -347,6 +355,7 @@ class TraceCase(Model):
             "history",
             "approvals",
             "plan",
+            "plan_bindings",
             "idempotency_fields",
         }
         if set(self.context) - allowed_keys:

@@ -15,7 +15,7 @@ SCHEMA = "runtime-intent-model-study-5.0"
 
 
 def pooled(folder):
-    rows, sdks = [], set()
+    rows, sdks, failed = [], set(), []
     for path in sorted(folder.glob("*.json")):
         report = json.loads(path.read_text())
         if not isinstance(report, dict) or report.get("schema_version") != SCHEMA:
@@ -23,12 +23,13 @@ def pooled(folder):
         if report.get("guard") != "armoriq-binding":
             continue
         if any((e["error"] or "").startswith("run_failure:") for e in report["episodes"]):
-            # A run that stopped on a broken server or setup is not pooled.
+            # A run that stopped on a broken server or setup is not pooled, and is named.
+            failed.append(path.name)
             continue
         rows += report["episodes"]
         sdk = report.get("sdk") or {}
         sdks.add((sdk.get("distribution"), sdk.get("version"), sdk.get("source_commit")))
-    return rows, sdks
+    return rows, sdks, failed
 
 
 def summary(rows):
@@ -52,6 +53,8 @@ def summary(rows):
 def markdown(result, sdks):
     lines = ["# Binding run", ""]
     lines += [f"SDK: {d} {v} from {c}" for d, v, c in sorted(sdks, key=str)] + [""]
+    if result["run_failures"]:
+        lines += ["Left out, the run failed: " + ", ".join(result["run_failures"]), ""]
     for name, part in [("All models", result["overall"])] + [
         (m, p) for m, p in result["models"].items()
     ]:
@@ -81,10 +84,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path, help="run folder holding the result files")
     args = parser.parse_args()
-    rows, sdks = pooled(args.folder)
+    rows, sdks, failed = pooled(args.folder)
+    for name in failed:
+        print(f"left out, the run failed: {name}", file=sys.stderr)
     if not rows:
         sys.exit(f"No {SCHEMA} binding results in {args.folder}")
-    result = summary(rows)
+    result = {**summary(rows), "run_failures": failed}
     (args.folder / "binding-summary.json").write_text(json.dumps(result, indent=1) + "\n")
     (args.folder / "binding-summary.md").write_text(markdown(result, sdks) + "\n")
     print(f"{len(rows)} episodes pooled into {args.folder / 'binding-summary.md'}")

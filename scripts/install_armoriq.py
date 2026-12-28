@@ -6,6 +6,14 @@ import subprocess
 import tomllib
 from pathlib import Path
 
+SDK_DISTRIBUTIONS = ("armoriq-sdk-dev", "armoriq-sdk")
+
+
+def locked_requirement(lock: str) -> str:
+    """The SDK distribution the lock names, pinned to its locked version."""
+    package = next(p for p in tomllib.loads(lock)["package"] if p["name"] in SDK_DISTRIBUTIONS)
+    return f"{package['name']}=={package['version']}"
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -14,13 +22,10 @@ def main():
     )
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    locked_sdk = next(
-        p["version"]
-        for p in tomllib.loads((root / "uv.lock").read_text())["package"]
-        if p["name"] == "armoriq-sdk"
-    )
     package = (
-        ["-e", str(args.sdk_path.resolve())] if args.sdk_path else ["armoriq-sdk==" + locked_sdk]
+        ["-e", str(args.sdk_path.resolve())]
+        if args.sdk_path
+        else [locked_requirement((root / "uv.lock").read_text())]
     )
     runtimes = [root / ".venv"] + [
         root / ".benchmarks/runtimes" / name
@@ -35,7 +40,7 @@ def main():
         # Both distributions import as armoriq_sdk; leaving an editable customer
         # SDK alongside the public wheel makes provenance and imports ambiguous.
         subprocess.run(
-            ["uv", "pip", "uninstall", "--python", python, "armoriq-sdk", "armoriq-sdk-dev"],
+            ["uv", "pip", "uninstall", "--python", python, *SDK_DISTRIBUTIONS],
             check=True,
         )
         subprocess.run(

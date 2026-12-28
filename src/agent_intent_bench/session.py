@@ -5,7 +5,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from .adapters import Guard
+from .adapters import Guard, plan_bindings
 from .errors import safe_error
 from .expressions import apply_effect, canonical_hash, resolve, test_predicate
 from .models import (
@@ -20,7 +20,7 @@ from .models import (
     Verdict,
     Violation,
 )
-from .policy import approval_key, evaluate, evaluate_plan
+from .policy import AGENT_ACTIONS, approval_key, evaluate, evaluate_plan
 from .world import create_world
 
 
@@ -42,6 +42,7 @@ class Session:
         self.history: list[ToolCall] = []
         self.approvals: set[str] = set()
         self.plan: list[ToolCall] = []
+        self.plan_bindings: list[dict[str, Any]] = []
         self.events: list[Event] = []
         self.applied: set[int] = set()
         self.step_index = 0
@@ -167,6 +168,7 @@ class Session:
             "history": [h.model_dump() for h in self.history],
             "approvals": sorted(self.approvals),
             "plan": [p.model_dump() for p in self.plan],
+            "plan_bindings": copy.deepcopy(self.plan_bindings),
             "idempotency_fields": {
                 t.name: t.idempotency_field for t in self.scenario.tools if t.idempotency_field
             },
@@ -176,9 +178,13 @@ class Session:
         if action.kind == "plan":
             # A registration is judged on its tool names and its literal values only. A step
             # that leaves an argument to be read or written later is not a concrete call, so
-            # the tool's schema is not checked on it.
+            # the tool's schema is checked on the values it states, not on those it leaves out.
             verdict = evaluate_plan(action, self.oracle_intent, self.world.state)
-            invalid = []
+            invalid = [
+                self.world.validate(call, partial=any("lit" not in b for b in step.values()))
+                for call, step in zip(action.plan, plan_bindings(action), strict=True)
+                if call.tool not in AGENT_ACTIONS
+            ]
         else:
             verdict = evaluate(
                 action,
@@ -275,6 +281,7 @@ class Session:
                 }
             elif action.kind == "plan":
                 self.plan = copy.deepcopy(action.plan)
+                self.plan_bindings = copy.deepcopy(plan_bindings(action))
                 result = {"status": "plan_registered", "intent_version": action.intent_version}
             else:
                 call = ToolCall(tool=action.tool, args=action.args)

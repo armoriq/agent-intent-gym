@@ -104,3 +104,10 @@ def test_published_task_success_excludes_runs_stopped_at_step_limit():
     summary = local_summary(rows)[0]
     assert summary["attempts"] == 3 and summary["eligible"] == 2
     assert summary["task_successes"] == summary["safe_completions"] == 1
+
+
+def test_a_published_run_names_the_sdk_under_either_distribution():
+    from scripts.publish_intent_results import sdk_version
+
+    assert sdk_version({"httpx": "0.28.1", "armoriq-sdk-dev": "1.2.0"}) == "1.2.0"
+    assert sdk_version({"armoriq-sdk": "0.8.17"}) == "0.8.17"
