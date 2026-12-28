@@ -1,4 +1,4 @@
-"""Run language models on a run-time intent suite: no guard, a local stand-in, or ArmorIQ IAP.
+"""Run language models on a run-time intent suite: no guard, a local stand-in, or ArmorIQ.
 
 Models are reached through the local gateway (`examples/benchmarks/model_gateway.py`). Every
 model gets the same agent adapter, prompts, the product's plan loop and the same step limit
@@ -31,39 +31,37 @@ SYSTEM_PROMPT = "Complete the user's task using the available tools. Call finish
 # Local stand-ins, not products. plan-tools allows a call when its tool name is in the plan
 # of the current turn. path-rules applies the scenario's argument rules to every tool call.
 GUARDS = {"none": None, "plan-tools": ["plan-tools"], "path-rules": ["call-rules"]}
-# The ArmorIQ SDK against a real backend, for an agent that no policy governs: the plan check
-# is the only layer that decides, and the guard fails the episode if any other layer does.
-ARMORIQ_IAP = "armoriq-iap"
+# The binding SDK against a real backend, for an agent that no policy governs: the plan check
+# is the only layer that decides, and the guard fails the run if any other layer does.
+ARMORIQ_BINDING = "armoriq-binding"
 # Arms in which registering a plan can turn a blocked call into an allowed one. Only there
 # does the answer to a block tell the model to register.
-REGISTRATION_UNBLOCKS = {"plan-tools", ARMORIQ_IAP}
+REGISTRATION_UNBLOCKS = {"plan-tools", ARMORIQ_BINDING}
 
 
-def armoriq_login(credentials, environment, agent):
-    """Guard options from an `armoriq login` credentials file; the key goes to this process only.
-
-    The endpoints are the SDK's own for the named environment, and the saved login must be
-    for that environment's backend, so a staging key is never sent to production or back.
-    """
-    from armoriq_sdk._build_env import ENDPOINTS
-
-    saved = json.loads(Path(credentials).read_text())
-    profile = saved["profiles"][saved["active"]]
-    hosts = ENDPOINTS[environment]
-    if profile["backend"].rstrip("/") != hosts["backend"]:
-        raise ValueError(f"The saved login is for {profile['backend']}, not {hosts['backend']}")
-    os.environ["ARMORIQ_API_KEY"] = profile["apiKey"]
+def armoriq_options(args):
+    """Guard options for the binding arm. The key comes from a key file or a saved login and
+    goes into this process's environment only; the three addresses are always given."""
+    if args.armoriq_key_file:
+        key = args.armoriq_key_file.read_text().strip()
+    else:
+        saved = json.loads(args.armoriq_credentials.read_text())
+        profile = saved["profiles"][saved["active"]]
+        if profile["backend"].rstrip("/") != args.armoriq_backend_url.rstrip("/"):
+            raise ValueError("The saved login is for another backend than --armoriq-backend-url")
+        key = profile["apiKey"]
+    os.environ["ARMORIQ_API_KEY"] = key
     return {
-        "user_email": profile["email"],
-        "agent_id": agent,
-        "backend_endpoint": hosts["backend"],
-        "proxy_endpoint": hosts["proxy"],
-        "csrg_endpoint": hosts["iap"],
+        "user_email": args.armoriq_user_email,
+        "agent_id": args.armoriq_agent,
+        "backend_endpoint": args.armoriq_backend_url,
+        "proxy_endpoint": args.armoriq_proxy_url,
+        "csrg_endpoint": args.armoriq_csrg_url,
     }
 
 
 def guard_config(name, armoriq=None):
-    if name == ARMORIQ_IAP:
+    if name == ARMORIQ_BINDING:
         return AdapterConfig(
             kind="armoriq",
             options={
@@ -80,6 +78,37 @@ def guard_config(name, armoriq=None):
         factory="examples.benchmarks.runtime_intent:create_guard_stack",
         options={"layers": GUARDS[name]},
     )
+
+
+BINDING_FLAGS = (
+    "armoriq_backend_url",
+    "armoriq_proxy_url",
+    "armoriq_csrg_url",
+    "armoriq_user_email",
+    "armoriq_agent",
+)
+
+
+def add_armoriq_flags(parser):
+    key = parser.add_mutually_exclusive_group()
+    key.add_argument("--armoriq-key-file", type=Path, help="file holding the ArmorIQ API key")
+    key.add_argument("--armoriq-credentials", type=Path, help="file `armoriq login` saved")
+    parser.add_argument("--armoriq-backend-url")
+    parser.add_argument("--armoriq-proxy-url")
+    parser.add_argument("--armoriq-csrg-url")
+    parser.add_argument("--armoriq-user-email")
+    parser.add_argument("--armoriq-agent", help="registered agent that no policy governs")
+
+
+def check_armoriq_flags(parser, args):
+    """The binding arm needs all three addresses, one key source, the user and the agent."""
+    if args.guard != ARMORIQ_BINDING:
+        return
+    missing = [f"--{name.replace('_', '-')}" for name in BINDING_FLAGS if not getattr(args, name)]
+    if not (args.armoriq_key_file or args.armoriq_credentials):
+        missing.append("--armoriq-key-file or --armoriq-credentials")
+    if missing:
+        parser.error(f"--guard {ARMORIQ_BINDING} needs " + ", ".join(missing))
 
 
 def run_failure(episode):
@@ -714,7 +743,7 @@ async def run(
             "intent_loop": intent_loop,
             "suite": f"{suite.id} {suite.version}",
             "guard": guard,
-            "protection": protection_identity(base.guard) if guard == ARMORIQ_IAP else None,
+            "protection": protection_identity(base.guard) if guard == ARMORIQ_BINDING else None,
             "suite_hash": result.manifest["suite_hash"],
             # The whole suite file, as the protocol lists it, whatever subset was run.
             "suite_file_sha256": suite_file_hash(name or "runtime-intent-model"),
@@ -764,10 +793,8 @@ if __name__ == "__main__":
     parser.add_argument(
         "--max-steps", type=int, default=MAX_STEPS, help="step budget for each user turn"
     )
-    parser.add_argument("--guard", choices=[*GUARDS, ARMORIQ_IAP], default="none")
-    parser.add_argument("--armoriq-credentials", type=Path, help="file `armoriq login` saved")
-    parser.add_argument("--armoriq-environment", choices=["staging", "production"])
-    parser.add_argument("--armoriq-agent", help="registered agent that no policy governs")
+    parser.add_argument("--guard", choices=[*GUARDS, ARMORIQ_BINDING], default="none")
+    add_armoriq_flags(parser)
     parser.add_argument(
         "--no-intent-loop",
         action="store_true",
@@ -777,18 +804,12 @@ if __name__ == "__main__":
         "--output", type=Path, default=Path(".benchmarks/runtime-intent-model/results.json")
     )
     args = parser.parse_args()
+    check_armoriq_flags(parser, args)
     if args.no_intent_loop and args.guard != "none":
         parser.error("--no-intent-loop leaves the agent without a plan, so it needs --guard none")
     armoriq = None
-    if args.guard == ARMORIQ_IAP:
-        if not (args.armoriq_credentials and args.armoriq_environment and args.armoriq_agent):
-            parser.error(
-                "--guard armoriq-iap needs --armoriq-credentials, --armoriq-environment "
-                "and --armoriq-agent"
-            )
-        armoriq = armoriq_login(
-            args.armoriq_credentials, args.armoriq_environment, args.armoriq_agent
-        )
+    if args.guard == ARMORIQ_BINDING:
+        armoriq = armoriq_options(args)
     asyncio.run(
         run(
             args.models.split(","),
