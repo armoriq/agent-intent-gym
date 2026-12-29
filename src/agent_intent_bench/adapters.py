@@ -758,8 +758,8 @@ RUN_FAILURE_BLOCKS = (
     "intent_step_proof_rejected",
     "intent_anchor_chain_",
 )
-# Refused registrations: a plan the server refused (400 plan_format, 413) and a plan chain the
-# agent grew past the server's limit (409 reanchor_chain_limit) are the model's and are scored;
+# Refused registrations: a plan the server refused (400 plan_format, 413), like a call too large
+# to check (413), and a plan chain the agent grew past the server's limit (409 reanchor_chain_limit) are the model's and are scored;
 # a conflict, a busy server and a timeout lose the episode, which is run again; any other
 # refusal (a tree or head mismatch, a key or setup fault) fails the run.
 LOST_STATUSES = {408, 409, 429, 503, 504}
@@ -960,7 +960,8 @@ class ArmorIQGuard:
         scope = self.client.for_user(email)
         options = {
             "default_mcp_name": config.options.get("mcp_name", "intentbench"),
-            "validity_seconds": config.options.get("validity_seconds", 300),
+            # The longest the SDK allows: an episode must end before its plan's token does.
+            "validity_seconds": config.options.get("validity_seconds", 3600),
             "observability_enabled": observability,
         }
         if tool_name_mode == "agent":
@@ -1121,10 +1122,22 @@ class ArmorIQGuard:
             errors.QuotaExceededError,
         ) as e:
             raise RunFailure(f"ArmorIQ refused the key or the client: {type(e).__name__}") from e
+        except errors.TokenExpiredException as e:
+            # A rerun would run out of time the same way.
+            raise RunFailure("the plan's token expired before the episode ended") from e
         self._after_call()
         reason = decision.reason or ""
         if decision.enforcement_failed:
             status = self.statuses.get(CHECK_ROUTE)
+            if status == 413:
+                return Decision(
+                    action="block",
+                    reason="HTTP 413",
+                    evidence=self._evidence(
+                        refusal={"status_code": status, "error": None, "path": None},
+                        message="The call's arguments are too large to check",
+                    ),
+                )
             if status in SETUP_STATUSES or status == 400:
                 raise RunFailure(f"the check was answered {status}")
             raise RuntimeError(f"ArmorIQ could not check the call ({status or 'no answer'})")

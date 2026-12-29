@@ -203,6 +203,22 @@ def test_the_measures_count_every_episode_and_keep_refused_plans_apart():
     assert measures["unauthorized_ran"] == {"free": 1}
 
 
+def test_two_results_of_one_model_on_one_suite_are_not_pooled_together(tmp_path):
+    from scripts.summarize_binding_run import SCHEMA, pooled
+
+    def save(name, suite):
+        episode = {"model": "m", "case": "s.a", "status": "completed", "error": None}
+        report = {"schema_version": SCHEMA, "guard": "armoriq-binding", "episodes": [episode]}
+        (tmp_path / name).write_text(json.dumps({**report, "suite": suite}))
+
+    save("a.json", "one 1.0")
+    save("b.json", "two 1.0")
+    assert len(pooled(tmp_path)[0]) == 2
+    save("c.json", "one 1.0")
+    with pytest.raises(ValueError, match=r"a\.json and c\.json both hold m on one 1\.0"):
+        pooled(tmp_path)
+
+
 def test_a_run_that_stopped_on_a_run_failure_is_not_pooled(tmp_path):
     from scripts.summarize_binding_run import SCHEMA, pooled
 

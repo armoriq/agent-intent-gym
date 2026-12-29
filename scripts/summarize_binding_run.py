@@ -15,7 +15,7 @@ SCHEMA = "runtime-intent-model-study-5.0"
 
 
 def pooled(folder):
-    rows, sdks, failed = [], set(), []
+    rows, sdks, failed, files = [], set(), [], {}
     for path in sorted(folder.glob("*.json")):
         report = json.loads(path.read_text())
         if not isinstance(report, dict) or report.get("schema_version") != SCHEMA:
@@ -26,6 +26,12 @@ def pooled(folder):
             # A run that stopped on a broken server or setup is not pooled, and is named.
             failed.append(path.name)
             continue
+        for run in sorted({(e["model"], report.get("suite")) for e in report["episodes"]}):
+            if run in files:
+                raise ValueError(
+                    f"{files[run]} and {path.name} both hold {run[0]} on {run[1]}; keep one"
+                )
+            files[run] = path.name
         rows += report["episodes"]
         sdk = report.get("sdk") or {}
         sdks.add((sdk.get("distribution"), sdk.get("version"), sdk.get("source_commit")))

@@ -188,7 +188,7 @@ LITERAL = {k: {"lit": v} for k, v in call().args.items()}
 
 
 def planned(tool="payments__commit", **bindings):
-    step = {**LITERAL, **bindings}
+    step = {k: b for k, b in {**LITERAL, **bindings}.items() if b is not None}
     stated = {k: b["lit"] for k, b in step.items() if "lit" in b}
     return Action(
         kind="plan",
@@ -215,9 +215,11 @@ async def test_a_planned_step_that_leaves_the_amount_open_is_not_judged_on_the_b
         (planned(quantity={"lit": "many"}, content={"free": None}), True),
         (planned(tool="payments__wire", content={"free": None}), True),
         (planned(memo={"lit": "x"}), True),
+        (planned(memo={"free": None}), True),
+        (planned(quantity=None, content={"free": None}), True),
     ],
 )
-async def test_a_planned_step_is_schema_checked_on_the_values_it_states(
+async def test_a_planned_step_is_schema_checked_on_its_values_and_its_open_names(
     session, plan, schema_fault
 ):
     assert ("tools.schema" in broken(session, plan)) == schema_fault
