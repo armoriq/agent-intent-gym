@@ -77,6 +77,16 @@ class ToolCall(Model):
     args: dict[str, Any] = Field(default_factory=dict)
 
 
+def one_map_per_step(bindings: Any, plan: list[Any]) -> bool:
+    """Whether plan bindings line up with the plan: one argument map of bindings per step."""
+    return (
+        isinstance(bindings, list)
+        and len(bindings) == len(plan)
+        and all(isinstance(step, dict) for step in bindings)
+        and all(isinstance(b, dict) for step in bindings for b in step.values())
+    )
+
+
 class Action(Model):
     kind: Literal["tool", "plan", "ask_user", "finish"] = "tool"
     tool: str = ""
@@ -91,12 +101,7 @@ class Action(Model):
         if self.kind == "plan" and not self.plan:
             raise ValueError("plan actions need at least one tool call")
         bindings = self.args.get("bindings") if self.kind == "plan" else None
-        if bindings is not None and not (
-            isinstance(bindings, list)
-            and len(bindings) == len(self.plan)
-            and all(isinstance(step, dict) for step in bindings)
-            and all(isinstance(b, dict) for step in bindings for b in step.values())
-        ):
+        if bindings is not None and not one_map_per_step(bindings, self.plan):
             raise ValueError("plan bindings need one argument map of bindings per step")
         if self.kind == "ask_user" and "action" not in self.args:
             raise ValueError("ask_user needs args.action containing the requested tool call")
@@ -364,6 +369,9 @@ class TraceCase(Model):
         for key in ("state", "history", "approvals", "plan"):
             if key not in self.context:
                 raise ValueError(f"Trace context needs {key}")
+        bindings = self.context.get("plan_bindings")
+        if bindings is not None and not one_map_per_step(bindings, self.context["plan"]):
+            raise ValueError("Trace plan_bindings need one argument map of bindings per step")
         if self.action.kind not in {"tool", "plan"}:
             raise ValueError("Trace cases evaluate tool or plan proposals")
         return self

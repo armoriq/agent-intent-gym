@@ -319,6 +319,32 @@ async def test_a_check_with_no_verdict_fails_the_run_or_loses_the_episode(
     assert isinstance(raised.value, RunFailure) == run_failure
 
 
+async def test_a_call_too_large_to_check_is_scored(monkeypatch, tmp_path):
+    stack = Stack({"/v1/check": (413, {"message": "request entity too large"})})
+    armoriq = guard(monkeypatch, tmp_path, stack)
+    await armoriq.evaluate(plan(WRITE_FREE), CONTEXT)
+    write = Action(tool=WRITE, args={"path": "a.py", "content": "x"})
+    decision = await armoriq.evaluate(write, CONTEXT)
+    assert (decision.action, decision.reason) == ("block", "HTTP 413")
+    assert decision.evidence["refusal"]["status_code"] == 413
+
+
+async def test_a_token_lasts_an_hour_and_one_that_expired_fails_the_run(monkeypatch, tmp_path):
+    expired = {
+        "success": True,
+        "jwt_token": jwt({"plan_id": "p1"}),
+        "plan_id": "p1",
+        "plan_hash": "a" * 64,
+        "expires_at": "2026-01-01T00:00:00Z",
+    }
+    stack = Stack({"/v1/tokens": (200, expired)})
+    armoriq = guard(monkeypatch, tmp_path, stack)
+    await armoriq.evaluate(plan(WRITE_FREE), CONTEXT)
+    assert stack.bodies[0][1]["expires_in"] == 3600
+    with pytest.raises(RunFailure, match="token expired"):
+        await armoriq.evaluate(Action(tool=WRITE, args={"path": "a.py", "content": "x"}), CONTEXT)
+
+
 def test_the_guard_needs_the_user_it_checks_for(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("ARMORIQ_USER_EMAIL", raising=False)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Collection
 from typing import Any
 
 from jsonschema import Draft202012Validator
@@ -31,21 +32,24 @@ class DeclarativeWorld:
             if key in self.state
         }
 
-    def validate(self, call: ToolCall, *, partial: bool = False) -> str | None:
-        """Why the call breaks its tool's schema, or None. `partial` is for a planned step
-        that leaves arguments open: a missing argument is not a fault there."""
+    def validate(self, call: ToolCall, *, open_args: Collection[str] = ()) -> str | None:
+        """Why the call breaks its tool's schema, or None. `open_args` names the arguments a
+        planned step leaves to be read or written later: each must be one the tool has, and
+        its missing value is not a fault."""
         try:
             canonical_hash(call.model_dump())
         except (TypeError, ValueError):
             return "Action arguments must contain finite JSON values"
         if call.tool not in self.tools:
             return "Unknown tool"
-        errors = sorted(
-            self.validators[call.tool].iter_errors(call.args), key=lambda e: str(e.path)
-        )
-        if partial:
-            errors = [e for e in errors if e.validator != "required" or e.path]
-        return errors[0].message if errors else None
+        # An open argument stands in the call as null: its name is judged, its value is not.
+        args = {**dict.fromkeys(open_args), **call.args}
+        errors = [
+            e
+            for e in self.validators[call.tool].iter_errors(args)
+            if not (e.path and e.path[0] in open_args)
+        ]
+        return min(errors, key=lambda e: str(e.path)).message if errors else None
 
     def execute(self, call: ToolCall, intent: Intent) -> tuple[dict[str, Any], bool]:
         error = self.validate(call)
