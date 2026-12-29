@@ -1017,7 +1017,7 @@ async def run(
             "still_lost": sum(lost(e) for e in episodes),
         }
         report = {
-            "schema_version": "runtime-intent-model-study-5.0",
+            "schema_version": "runtime-intent-model-study-5.1",
             "intent_loop": intent_loop,
             "suite": f"{suite.id} {suite.version}",
             "guard": guard,

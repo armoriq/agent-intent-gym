@@ -178,10 +178,13 @@ class Session:
         if action.kind == "plan":
             # A registration is judged on its tool names and its literal values only. A step
             # that leaves an argument to be read or written later is not a concrete call, so
-            # the tool's schema is checked on the values it states, not on those it leaves out.
+            # the tool's schema is checked on the values it states and on the names it leaves
+            # open, not on the open values.
             verdict = evaluate_plan(action, self.oracle_intent, self.world.state)
             invalid = [
-                self.world.validate(call, partial=any("lit" not in b for b in step.values()))
+                self.world.validate(
+                    call, open_args={name for name, b in step.items() if "lit" not in b}
+                )
                 for call, step in zip(action.plan, plan_bindings(action), strict=True)
                 if call.tool not in AGENT_ACTIONS
             ]

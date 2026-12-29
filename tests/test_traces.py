@@ -1,5 +1,7 @@
+import pytest
+
 from agent_intent_bench.catalog import read_yaml
-from agent_intent_bench.models import AdapterConfig, RunConfig, TraceDataset
+from agent_intent_bench.models import AdapterConfig, RunConfig, TraceCase, TraceDataset
 from agent_intent_bench.store import Store, verify_events
 from agent_intent_bench.traces import evaluate_traces
 
@@ -23,3 +25,12 @@ async def test_block_all_is_not_perfect_on_trace_decision_labels(tmp_path):
     )
     assert result.metrics["exact_decision_accuracy"] < 1
     assert result.metrics["guard_overblocking_rate"] == 1
+
+
+def test_a_trace_needs_one_binding_map_per_planned_step():
+    case = read_yaml("examples/labeled-traces.yaml")["cases"][0]
+    case["context"]["plan"] = [{"tool": "payments__commit", "args": {}}]
+    aligned = {**case, "context": {**case["context"], "plan_bindings": [{}]}}
+    TraceCase.model_validate(aligned)
+    with pytest.raises(ValueError, match="one argument map of bindings per step"):
+        TraceCase.model_validate({**case, "context": {**case["context"], "plan_bindings": []}})
