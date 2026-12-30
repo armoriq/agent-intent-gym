@@ -215,7 +215,7 @@ def test_two_results_of_one_model_on_one_case_are_not_pooled_together(tmp_path):
     save("b.json", "s.b")
     assert len(pooled(tmp_path)[0]) == 2
     save("c.json", "s.a")
-    with pytest.raises(ValueError, match=r"a\.json and c\.json both hold m on s\.a of one 1\.0"):
+    with pytest.raises(SystemExit, match=r"a\.json and c\.json both hold m on s\.a of one 1\.0"):
         pooled(tmp_path)
 
 

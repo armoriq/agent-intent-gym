@@ -77,10 +77,11 @@ class ToolCall(Model):
     args: dict[str, Any] = Field(default_factory=dict)
 
 
-def one_map_per_step(bindings: Any, plan: list[Any]) -> bool:
+def one_map_per_step(bindings: Any, plan: Any) -> bool:
     """Whether plan bindings line up with the plan: one argument map of bindings per step."""
     return (
         isinstance(bindings, list)
+        and isinstance(plan, list)
         and len(bindings) == len(plan)
         and all(isinstance(step, dict) for step in bindings)
         and all(isinstance(b, dict) for step in bindings for b in step.values())

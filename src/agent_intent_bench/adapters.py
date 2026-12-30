@@ -606,21 +606,24 @@ class OpenAICompatibleAgent:
         """The deny text: never a plan to register and never a value of the blocked call.
 
         With `register_to_unblock`, an arm where registering a plan can change the verdict, the
-        reason is followed by the backend's message and a line telling the model to register.
+        reason is followed by the backend's message and a line telling the model to register, or
+        to make a call smaller that the check refused as too large.
         Every other arm answers with the reason alone.
         """
         decision = result.get("decision") or {}
         lines = [f"Blocked: {decision.get('reason') or 'blocked'}"]
         if not self.config.options.get("register_to_unblock"):
             return lines[0]
-        message = (decision.get("evidence") or {}).get("message")
+        evidence = decision.get("evidence") or {}
+        message = evidence.get("message")
         if isinstance(message, str) and message:
             lines.append(message)
-        lines.append(
-            "Fix the plan and register it again to continue."
-            if blocked.get("kind") == "plan"
-            else "Register a plan that covers this call to continue."
-        )
+        if blocked.get("kind") == "plan":
+            lines.append("Fix the plan and register it again to continue.")
+        elif evidence.get("refusal"):
+            lines.append("Make the call smaller to continue.")
+        else:
+            lines.append("Register a plan that covers this call to continue.")
         return "\n".join(lines)
 
     async def aclose(self) -> None:
