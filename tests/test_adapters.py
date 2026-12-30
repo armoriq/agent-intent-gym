@@ -403,17 +403,31 @@ async def test_the_plan_stays_in_force_into_the_next_user_turn_as_in_the_product
 
 
 @pytest.mark.parametrize(
-    "decision",
+    "decision, advice",
     [
-        {"action": "block", "reason": "plan-tools:undeclared-tool"},
-        {
-            "action": "block",
-            "reason": "argument_mismatch",
-            "evidence": {"message": "Step 0 argument path is not the planned value"},
-        },
+        (
+            {"action": "block", "reason": "plan-tools:undeclared-tool"},
+            "Register a plan that covers this call to continue.",
+        ),
+        (
+            {
+                "action": "block",
+                "reason": "argument_mismatch",
+                "evidence": {"message": "Step 0 argument path is not the planned value"},
+            },
+            "Register a plan that covers this call to continue.",
+        ),
+        (
+            {
+                "action": "block",
+                "reason": "HTTP 413",
+                "evidence": {"message": "Too large", "refusal": {"status_code": 413}},
+            },
+            "Too large\nMake the call smaller to continue.",
+        ),
     ],
 )
-async def test_no_guard_hands_the_model_a_plan_or_a_value_of_the_blocked_call(decision):
+async def test_no_guard_hands_the_model_a_plan_or_a_value_of_the_blocked_call(decision, advice):
     from agent_intent_bench.adapters import INTENT_PLAN_FORMAT
 
     class Guard:
@@ -437,7 +451,7 @@ async def test_no_guard_hands_the_model_a_plan_or_a_value_of_the_blocked_call(de
     assert blocked.startswith("Blocked: " + decision["reason"])
     assert "register_intent_plan" not in blocked and "{" not in blocked
     assert not any(str(value) in blocked for value in PAY["args"].values())
-    assert blocked.endswith("Register a plan that covers this call to continue.")
+    assert blocked.endswith("\n" + advice)
     assert INTENT_PLAN_FORMAT not in blocked
 
 

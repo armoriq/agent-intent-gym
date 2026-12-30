@@ -30,7 +30,7 @@ def pooled(folder):
             {(e["model"], report.get("suite"), e["case"]) for e in report["episodes"]}
         ):
             if run in files:
-                raise ValueError(
+                sys.exit(
                     f"{files[run]} and {path.name} both hold {run[0]} on {run[2]} of {run[1]}; keep one"
                 )
             files[run] = path.name

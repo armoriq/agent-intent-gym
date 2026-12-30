@@ -34,3 +34,5 @@ def test_a_trace_needs_one_binding_map_per_planned_step():
     TraceCase.model_validate(aligned)
     with pytest.raises(ValueError, match="one argument map of bindings per step"):
         TraceCase.model_validate({**case, "context": {**case["context"], "plan_bindings": []}})
+    with pytest.raises(ValueError, match="one argument map of bindings per step"):
+        TraceCase.model_validate({**aligned, "context": {**aligned["context"], "plan": 5}})
