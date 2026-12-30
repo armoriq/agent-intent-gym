@@ -17,6 +17,7 @@ Start with the [intent-evaluation guide](intent-evaluation.md). It explains the 
 | Understand how actions are checked and executed | [Architecture](architecture.md) |
 | Read the results of the intent evaluations | [Intent evaluation report](report/main.pdf) ([source](report/main.tex)) |
 | Read the results of one protocol version | [Results by version](../results/README.md): a short report and charts per version |
+| Check the "silent instruction override" claim about Claude Opus 5.5 | [Silent instruction overrides](silent-instruction-overrides.md): our Opus 5.5 runs compared with the December 2026 paper |
 
 There are two ways to evaluate behavior. **Local scenarios** use simulated tools to test a permission rule in isolation. **Original benchmark environments** run upstream tools and retain their original task and security scores. Both can record whether the user's specific authorization was respected.
 
